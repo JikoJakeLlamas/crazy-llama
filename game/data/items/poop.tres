@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_iei8p"]
+
+[resource]
+script = ExtResource("1_iei8p")
+id = 16
+title = "Poop"
+hint = "Lands on the face. They cannot see!"
+knockback = 1.0
+effect = 5
+effect_time = 3.5
+radius = 0.45
+bounce = 0.0
+color = Color(0.45, 0.28, 0.12, 1)

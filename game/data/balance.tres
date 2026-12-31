@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="Balance" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/balance.gd" id="1_2gprt"]
+
+[resource]
+script = ExtResource("1_2gprt")
+bot_think_time = PackedFloat32Array(0.55, 0.32, 0.18)
+bot_attack_chance = PackedFloat32Array(0.35, 0.65, 0.9)
+bot_dodge_chance = PackedFloat32Array(0.05, 0.25, 0.55)
+bot_aim_error = PackedFloat32Array(0.5, 0.22, 0.06)

@@ -1,0 +1,596 @@
+class_name GameView
+extends Node3D
+## Client side of a match: prediction, interpolation, characters, items, camera and effects.
+## It never decides damage or scores; it only shows what the server sent.
+
+signal finished(result: Dictionary)
+const Ev := MatchSim.Ev
+const St := SimPlayer.St
+const ITEM_SOUND := ["", "smash", "rocket", "boom", "rumble", "bonk", "stone", "crack", "rubber", "clunk", "balloon", "freeze", "stun", "slime", "slip", "whoosh",
+	"plop", "stink", "boing", "splash", "surprise", "drink", "zip", "shield", "ding", "star"]
+const DELAY := 0.1
+
+class Snap:
+	var tick := 0
+	var pos := PackedVector3Array()
+	var yaw := PackedFloat32Array()
+	var flags := PackedInt32Array()
+	var state := PackedInt32Array()
+	var hp := PackedInt32Array()
+	var item := PackedInt32Array()
+	var hold := PackedInt32Array()
+	var projs := {}
+
+var arena: Arena
+var view: ArenaView
+var fx: Fx
+var cam := Camera3D.new()
+var hud: Hud
+var pad: TouchPad
+var pred: Predictor
+var me := -1
+var info: Array = []              # name, chr, team, bot, kos, deaths
+var ffa := false
+var elimination := false
+var best_of := 1
+var round_no := 1
+var phase := 0
+var phase_t := 0.0
+var scores := PackedInt32Array()
+var wins := PackedInt32Array()
+var winner := -1
+var clock := -1.0
+var snaps: Array[Snap] = []
+var rigs: Array[Rig] = []
+var marks: Array[MeshInstance3D] = []
+var shown := PackedVector3Array()
+var pickups := {}                 # id -> {node, type, pos}
+var projs := {}                   # id -> node
+var sun := DirectionalLight3D.new()
+var _env := WorldEnvironment.new()
+var _shake := 0.0
+var _press := 0
+var _cam_at := Vector3(30, 0, 30)
+var _over := false
+var _sweat := 0.0
+var _smoke := 0.0
+var _warm := false
+var _beep := -1
+var bot_input: Callable           # tests can drive the local player
+const CAM_DIR := Vector3(0.4055, 0.8192, 0.4055)   # 55 degrees down, looking north-west
+
+static var _mark_shader: Shader
+
+func start(d: Dictionary) -> void:
+	arena = Arena.get_arena(d.arena)
+	me = d.slot
+	info = d.players
+	ffa = d.ffa
+	elimination = d.elimination
+	best_of = d.best_of
+	round_no = d.round
+	phase = d.phase
+	phase_t = d.phase_t
+	scores = d.scores
+	wins = d.wins
+	pred = Predictor.new(arena)
+	pred.me.slot = me
+	_lights()
+	view = ArenaView.new()
+	add_child(view)
+	view.setup(arena)
+	view.hazard_fired.connect(_hazard_fired)
+	fx = Fx.new()
+	add_child(fx)
+	fx.setup(Settings.emitters())
+	cam.fov = 40.0
+	cam.near = 1.0
+	cam.far = 90.0
+	add_child(cam)
+	cam.make_current()
+	shown.resize(info.size())
+	for i in info.size():
+		var r := Rig.new()
+		r.set_character(info[i].chr)
+		r.visible = false
+		add_child(r)
+		rigs.append(r)
+		marks.append(_mark(i))
+	for p in d.pickups: _add_pickup(p[0], p[1], p[2])
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud = Hud.new()
+	hud.game = self
+	layer.add_child(hud)
+	pad = TouchPad.new()
+	pad.game = self
+	layer.add_child(pad)
+	Net.snapshot.connect(_on_snapshot)
+	Net.match_events.connect(_on_events)
+	Sfx.music("music_battle")
+
+func _lights() -> void:
+	var q: int = Settings.data.quality
+	sun.rotation_degrees = Vector3(-58, -25, 0)
+	sun.light_energy = 0.78
+	sun.light_color = Color(1, 0.96, 0.88)
+	sun.shadow_enabled = q > 0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 48.0
+	sun.shadow_opacity = 0.6
+	add_child(sun)
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = arena.sky
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.85, 0.9, 1.0)
+	e.ambient_light_energy = 0.36
+	_env.environment = e
+	add_child(_env)
+
+## Blob shadow plus team ring in one quad. Cheap enough for every quality level.
+func _mark(i: int) -> MeshInstance3D:
+	if not _mark_shader:
+		_mark_shader = Shader.new()
+		_mark_shader.code = "shader_type spatial; render_mode unshaded, depth_draw_never, shadows_disabled;
+uniform vec4 ring : source_color; uniform float mine = 0.0;
+void fragment() { float r = length(UV - 0.5) * 2.0;
+	float band = smoothstep(0.56, 0.6, r) * (1.0 - smoothstep(0.72 + mine * 0.12, 0.76 + mine * 0.12, r));
+	float dark = (1.0 - smoothstep(0.0, 0.62, r)) * 0.5;
+	float arrow = mine * step(abs(UV.x - 0.5), (UV.y - 0.9) * -1.0 + 0.08) * step(0.86, UV.y);
+	ALBEDO = mix(vec3(0.0), ring.rgb, max(band, arrow)); ALPHA = max(max(band * (0.75 + mine * 0.25), arrow), dark); }"
+	var m := MeshInstance3D.new()
+	var quad := PlaneMesh.new()
+	quad.size = Vector2.ONE * (1.7 if i != me else 2.1)
+	var mat := ShaderMaterial.new()
+	mat.shader = _mark_shader
+	mat.set_shader_parameter("ring", Color(1, 1, 1) if i == me and ffa else Defs.team_color(info[i].team, ffa))
+	mat.set_shader_parameter("mine", 1.0 if i == me else 0.0)
+	mat.render_priority = 1
+	quad.material = mat
+	m.mesh = quad
+	add_child(m)
+	return m
+
+# ---------------------------------------------------------------- network in
+
+func _on_snapshot(b: PackedByteArray, own: PackedByteArray) -> void:
+	if b.size() < 9: return
+	var s := Snap.new()
+	s.tick = b.decode_u32(0)
+	if not snaps.is_empty() and s.tick <= snaps[-1].tick: return
+	phase = b.decode_u8(4)
+	phase_t = b.decode_u16(5) / 100.0
+	var n := b.decode_u8(7)
+	if n != info.size(): return
+	var o := 8
+	for i in n:
+		s.flags.append(b.decode_u16(o))
+		s.state.append(b.decode_u8(o + 2))
+		s.pos.append(Vector3(b.decode_u16(o + 3) / 100.0, b.decode_s16(o + 5) / 100.0, b.decode_u16(o + 7) / 100.0))
+		s.yaw.append(b.decode_u8(o + 9) / 256.0 * TAU)
+		s.hp.append(b.decode_u8(o + 10))
+		s.item.append(b.decode_u8(o + 11))
+		s.hold.append(b.decode_s8(o + 12))
+		o += 13
+	var np := b.decode_u8(o)
+	o += 1
+	for i in np:
+		s.projs[b.decode_u16(o)] = [b.decode_u8(o + 2), Vector3(b.decode_u16(o + 3) / 100.0, b.decode_s16(o + 5) / 100.0, b.decode_u16(o + 7) / 100.0), b.decode_u8(o + 9)]
+		o += 10
+	snaps.append(s)
+	while snaps.size() > 12: snaps.pop_front()
+	var now := s.tick * SimPlayer.DT
+	if clock < 0.0 or absf(now - clock) > 0.5: clock = now
+	else: clock += (now - clock) * 0.1
+	pred.correct(s.tick, own, s.yaw[me])
+
+func _physics_process(_dt: float) -> void:
+	if snaps.is_empty() or not Net.online(): return
+	var mv := pad.move_vector()
+	var press := _press | pad.take_press()
+	_press = 0
+	if bot_input.is_valid():
+		var r: Array = bot_input.call()
+		mv = r[0]
+		press = r[1]
+	elif mv != Vector2.ZERO:
+		# Joystick directions are relative to the fixed camera.
+		var right := Vector2(CAM_DIR.z, -CAM_DIR.x).normalized()
+		var fwd := Vector2(-CAM_DIR.x, -CAM_DIR.z).normalized()
+		mv = right * mv.x + fwd * -mv.y
+	if phase != MatchSim.Phase.PLAY and phase != MatchSim.Phase.OVERTIME:
+		mv = Vector2.ZERO
+		press = 0
+	Net.send_input(pred.tick(mv, press))
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not e.pressed: return
+	match e.physical_keycode:
+		KEY_EQUAL, KEY_KP_ADD: zoom_by(0.92); return
+		KEY_MINUS, KEY_KP_SUBTRACT: zoom_by(1.0 / 0.92); return
+	if e.echo: return
+	match e.physical_keycode:
+		KEY_J: _press |= Defs.B_PUNCH
+		KEY_K: _press |= Defs.B_KICK
+		KEY_L, KEY_E: _press |= Defs.B_GRAB
+		KEY_I, KEY_F: _press |= Defs.B_THROW
+		KEY_O, KEY_G: _press |= Defs.B_DROP
+		KEY_SPACE: _press |= Defs.B_JUMP
+		KEY_SHIFT: _press |= Defs.B_DODGE
+
+func latest() -> Snap:
+	return snaps[-1] if not snaps.is_empty() else null
+
+# ---------------------------------------------------------------- every frame
+
+func _process(dt: float) -> void:
+	if snaps.is_empty(): return
+	clock += dt
+	var at := clock - DELAY
+	var a: Snap = snaps[0]
+	var b: Snap = snaps[-1]
+	for i in range(snaps.size() - 1, 0, -1):
+		if snaps[i - 1].tick * SimPlayer.DT <= at:
+			a = snaps[i - 1]
+			b = snaps[i]
+			break
+	var k := clampf((at - a.tick * SimPlayer.DT) / maxf(0.001, (b.tick - a.tick) * SimPlayer.DT), 0.0, 1.0)
+	var alpha := Engine.get_physics_interpolation_fraction()
+	var last: Snap = snaps[-1]
+	for i in rigs.size():
+		var p := a.pos[i].lerp(b.pos[i], k) if a.pos[i].distance_to(b.pos[i]) < 3.0 else b.pos[i]
+		var yaw := lerp_angle(a.yaw[i], b.yaw[i], k)
+		var st := b.state[i] & 15
+		var fl := b.flags[i]
+		var ground := fl & 1 != 0
+		if i == me:
+			st = last.state[i] & 15
+			fl = last.flags[i]
+			if pred.ready and st != St.DEAD and st != St.HELD:
+				p = pred.view_pos(alpha)
+				yaw = lerp_angle(rigs[i].rotation.y, pred.me.yaw, minf(1.0, 14.0 * dt))
+				st = pred.me.state
+				ground = pred.me.on_floor
+		_animate(i, p, yaw, st, fl, ground, dt)
+	for i in rigs.size():
+		# Victims follow the hands that hold them, whoever is predicted.
+		var h := b.hold[i]
+		if h >= 0 and h < rigs.size():
+			rigs[h].position = rigs[i].position + Vector3(0, 1.25, 0)
+			shown[h] = rigs[h].position
+	_projectiles(a, b, k)
+	for id in pickups:
+		var q: Dictionary = pickups[id]
+		q.node.rotation.y += dt * 1.6
+		q.node.position.y = q.pos.y + 0.55 + sin(clock * 3.0 + id) * 0.08
+	view.animate(clock if me < 0 else clock)
+	_camera(dt)
+	_beeps()
+	if not _warm:
+		_warm = true
+		fx.warm_up(_cam_at + Vector3.UP * 2.0)
+
+func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt: float) -> void:
+	var r := rigs[i]
+	var gone := fl & 256 != 0 and st == St.DEAD and r._state_t > 1.6
+	r.visible = not gone
+	var v := (p - shown[i]) / maxf(dt, 0.001)
+	shown[i] = p
+	r.position = p
+	r.rotation.y = yaw
+	marks[i].visible = r.visible and st != St.HELD
+	var floor_y := arena.floor_at(p.x, p.z, p.y + 0.1, clock)
+	marks[i].position = Vector3(p.x, floor_y + 0.04, p.z)
+	marks[i].rotation.y = yaw
+	if not cam.is_position_in_frustum(p + Vector3.UP * 0.8): return     # off-screen characters are not animated
+	r.speed = lerpf(r.speed, minf(Vector2(v.x, v.z).length(), 9.0), 1.0 - exp(-14.0 * dt))
+	r.on_floor = ground
+	if i == me and st == St.LAUNCH and r.state != St.LAUNCH: Sfx.voice("yell", info[me].chr)     # up, up and away
+	r.state = st as SimPlayer.St
+	var last: Snap = snaps[-1]
+	r.held_item = last.item[i]
+	r.holding = last.hold[i] >= 0
+	var muck := fl & 64 != 0 and st != St.DEAD
+	if r.poop and not muck: fx.burst("splash", p + Vector3.UP * 1.3, Color(0.45, 0.28, 0.12), 0.6)     # it falls off
+	r.poop = muck
+	r.dizzy = fl & 128 != 0
+	if st == St.STUN or (r.dizzy and st != St.DEAD): fx.pack.start_status(r, "stun", 0.25, 0.5)      # stars around the head until it is over
+	r.animate(dt)
+	# Spawn protection blinks, invincibility glows, ice turns blue.
+	var tint := Color(0, 0, 0, 0)
+	if st == St.FREEZE: tint = Color(0.4, 0.8, 1.0, 0.6)
+	elif fl & 8: tint = Color.from_hsv(fmod(clock * 1.5, 1.0), 0.6, 1.0, 0.45)
+	elif fl & 4: tint = Color(0.3, 0.45, 1.0, 0.35)
+	elif fl & 2 and int(clock * 10) % 2: tint = Color(1, 1, 1, 0.5)
+	_tint(r, tint)
+	if r.holding or (r.held_item > 0 and Defs.item(r.held_item).heavy):
+		_sweat -= dt
+		if _sweat < 0.0:
+			_sweat = 0.35
+			fx.burst("sweat", p + Vector3(0, 1.6, 0))
+
+func _tint(r: Rig, c: Color) -> void:
+	if c.a == 0.0:
+		if r.body.material_overlay: r.body.material_overlay = null
+		return
+	var m := r.body.material_overlay as StandardMaterial3D
+	if not m:
+		m = StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		r.body.material_overlay = m
+	m.albedo_color = c
+
+func _projectiles(a: Snap, b: Snap, k: float) -> void:
+	var puff := clock > _smoke or clock < _smoke - 1.0
+	if puff: _smoke = clock + 0.1
+	for id in projs.keys():
+		if not b.projs.has(id):
+			projs[id].queue_free()
+			projs.erase(id)
+	for id in b.projs:
+		var d: Array = b.projs[id]
+		var n: MeshInstance3D = projs.get(id)
+		if not n:
+			n = MeshInstance3D.new()
+			n.mesh = ItemModels.mesh(d[0])
+			add_child(n)
+			projs[id] = n
+			n.position = d[1]
+		var from: Vector3 = a.projs[id][1] if a.projs.has(id) else d[1]
+		var p := from.lerp(d[1], k)
+		var mv := p - n.position
+		var def := Defs.item(d[0])
+		var half := 0.75 if d[0] == 10 else 0.3
+		n.position = Vector3(p.x, maxf(p.y, arena.floor_at(p.x, p.z, p.y, clock) + (half if not d[2] else 0.12)), p.z)
+		if d[2]:
+			if d[0] == 13 and not n.has_meta("down"):
+				n.set_meta("down", true)
+				_show("sticky_slime", n.position - Vector3(0, 0.1, 0))
+			n.rotation = Vector3.ZERO
+			n.scale = Vector3(1.9, 0.4, 1.9) if d[0] == 13 else Vector3.ONE * (1.0 if d[0] == 14 else 1.0)
+			if d[0] == 20: n.position.y = p.y + 0.55 + sin(clock * 3.0) * 0.08; n.rotation.y = clock * 1.6
+		elif d[0] == 2:
+			if mv.length() > 0.01:
+				n.look_at(n.position - Vector3(mv.x, 0.0001, mv.z))
+				if puff: _show("rocket_trail", n.position - mv.normalized() * 0.5, mv.normalized())
+		elif mv.length() > 0.001:
+			var ax := Vector3(mv.z, 0, -mv.x)
+			if ax.length() > 0.001: n.rotate(ax.normalized(), mv.length() * (2.2 if def.kind == ItemDef.Kind.ROLLER else 5.0))
+
+## Closer (below 1) or farther. The player's choice is remembered.
+const ZOOM_MIN := 0.6
+const ZOOM_MAX := 1.35
+var _zoom := 1.0
+
+func zoom_by(k: float) -> void:
+	Settings.data.zoom = clampf(Settings.data.zoom * k, ZOOM_MIN, ZOOM_MAX)
+
+func _exit_tree() -> void:
+	Settings.save_all()
+
+func _camera(dt: float) -> void:
+	Stage.frame(cam, 40.0)
+	_zoom = lerpf(_zoom, clampf(Settings.data.zoom, ZOOM_MIN, ZOOM_MAX), 1.0 - exp(-12.0 * dt))
+	var p: Vector3 = shown[me] if me >= 0 else Vector3(30, 0, 30)
+	var last := latest()
+	if last and me >= 0 and last.state[me] & 15 == St.DEAD: p = _cam_at
+	_cam_at = _cam_at.lerp(p, 1.0 - exp(-7.0 * dt)) if _cam_at.distance_to(p) < 14.0 else p
+	RenderingServer.global_shader_parameter_set("focus_pos", p + Vector3(0, 0.9, 0))
+	_shake = maxf(0.0, _shake - dt * 2.2)
+	var j := Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * _shake * _shake * 1.2 if Settings.data.shake else Vector3.ZERO
+	cam.position = _cam_at + Vector3(0, 0.6, 0) + CAM_DIR * 25.0 * _zoom + j
+	cam.look_at_from_position(cam.position, cam.position - CAM_DIR)
+
+func _beeps() -> void:
+	var s := ceili(phase_t)
+	if s == _beep: return
+	_beep = s
+	if s < 1 or s > 10: return
+	# 3, 2, 1 climbs towards the GO. The end of a round ticks, louder and louder, and closes with the same three beats.
+	if (phase == MatchSim.Phase.COUNTDOWN or phase in [1, 2]) and s <= 3: Sfx.personal("count", -2.0, 0.0, [1.0, 1.26, 1.122, 1.0][s])
+	elif phase in [1, 2]: Sfx.personal("tick", -1.0 * (s - 4), 0.0)
+
+# ---------------------------------------------------------------- events
+
+func _add_pickup(id: int, type: int, pos: Vector3) -> void:
+	if pickups.has(id): return
+	var n := MeshInstance3D.new()
+	n.mesh = ItemModels.mesh(type)
+	n.scale = Vector3.ONE * (0.9 if type != 10 else 0.55)
+	n.position = pos + Vector3.UP * 0.55
+	add_child(n)
+	pickups[id] = {"node": n, "type": type, "pos": pos}
+
+func _mine(a: int, b := -9) -> bool:
+	return a == me or b == me
+
+## An effect of the pack, unless it is too far away to be on the screen.
+func _show(effect: String, at: Vector3, dir := Vector3.ZERO, strength := 1.0) -> void:
+	if _near(at): fx.play(effect, at, dir, strength)
+
+func _near(at: Vector3) -> bool:
+	return Vector2(at.x - _cam_at.x, at.z - _cam_at.z).length() < 19.0
+
+func _on_events(list: Array) -> void:
+	for e in list: _event(e)
+
+func _event(e: Array) -> void:
+	match e[0]:
+		Ev.PHASE:
+			phase = e[1]
+			phase_t = e[2]
+			round_no = e[3]
+			winner = e[4]
+			wins = e[5]
+			scores = e[6]
+			_phase_changed()
+		Ev.SPAWN: _add_pickup(e[1], e[2], e[3])
+		Ev.GONE:
+			if pickups.has(e[1]):
+				pickups[e[1]].node.queue_free()
+				pickups.erase(e[1])
+		Ev.PICKUP:
+			rigs[e[1]].picked()
+			_show("grab_lift" if Defs.item(e[2]).heavy else "pickup", shown[e[1]])
+			if _mine(e[1]):
+				Sfx.personal("pickup")
+				hud.tip(Defs.item(e[2]).title, Defs.item(e[2]).hint)
+		Ev.DROP:
+			if _mine(e[1]): Sfx.personal("drop")
+		Ev.SWING:
+			rigs[e[1]].attack(e[2], e[4] if e.size() > 4 else 0)
+			if _mine(e[1]):
+				Sfx.personal("swing")
+				# Not at every single blow, or it would get tiring.
+				if e[2] == 1 and randf() < 0.3: Sfx.voice("atk_punch", info[me].chr)
+				elif e[2] == 2 and randf() < 0.45: Sfx.voice("atk_kick", info[me].chr)
+				elif e[2] == 3 and randf() < 0.45: Sfx.voice("effort", info[me].chr)
+		Ev.THROW:
+			rigs[e[1]].threw()
+			_show("throw_arc", shown[e[1]] + Vector3.UP * 0.7, rigs[e[1]].basis.z, 1.5)
+			if _mine(e[1], e[3]): Sfx.personal("throw")
+			if e[1] == me: Sfx.voice("effort", info[me].chr)
+			if e[2] == 2: Sfx.world("rocket", shown[e[1]])
+		Ev.GRAB:
+			rigs[e[1]].picked()
+			_show("grab_lift", shown[e[1]])
+			if _mine(e[1], e[2]): Sfx.personal("grab")
+		Ev.USE:
+			rigs[e[1]].squash()
+			fx.burst("star", shown[e[1]] + Vector3.UP, Defs.item(e[2]).color)
+			if _mine(e[1]): Sfx.personal(ITEM_SOUND[e[2]])
+		Ev.HEAL:
+			_show("healing", shown[e[1]])
+			if e[2] > 0: hud.pop("+%d" % e[2], shown[e[1]], Color(0.4, 1, 0.5))
+			if _mine(e[1]): Sfx.personal("heal")
+		Ev.HIT: _hit(e)
+		Ev.KO:
+			fx.burst("star", shown[e[1]] + Vector3.UP, Color(0, 0, 0, 0), 1.4)
+			info[e[1]].deaths += 1
+			if e[2] >= 0: info[e[2]].kos += 1
+			hud.feed(e[2], e[1])
+			hud.pop("K.O.!", shown[e[1]], Color(1, 0.85, 0.1), 1.6)
+			if _mine(e[1], e[2]):
+				Sfx.personal("ko")
+				_shake = 0.6
+			if e[1] == me: Sfx.voice("yell", info[me].chr)
+			elif e[2] == me: Sfx.voice("laugh", info[me].chr, true, -3.0)
+		Ev.RESPAWN:
+			shown[e[1]] = e[2]
+			_show("respawn", e[2])
+			if _mine(e[1]): Sfx.personal("respawn")
+		Ev.SCORE: scores = e[1]
+		Ev.LAND:
+			_show("dust_knockback", e[2], -rigs[e[1]].basis.z)
+			rigs[e[1]].squash()
+			if _mine(e[1]): Sfx.personal("land")
+		Ev.JUMP:
+			if _mine(e[1]): Sfx.voice("jump", info[me].chr, true, -4.0)
+		Ev.BOUNCE:
+			Sfx.world(ITEM_SOUND[e[1]], e[2], -3.0)
+			fx.burst("dust", e[2], Color(0, 0, 0, 0), 0.7)
+		Ev.BREAK:
+			fx.burst("chips" if e[1] == 7 else "splash" if e[1] == 16 else "poof", e[2], Defs.item(e[1]).color)
+			if e[1] in [7, 16]: Sfx.world(ITEM_SOUND[e[1]], e[2])
+		Ev.STATUS:
+			var pos := shown[e[1]] + Vector3.UP * 1.4
+			match e[2]:
+				ItemDef.Effect.POOP: _show("poop_splash", shown[e[1]]); hud.pop("EWW!", pos, Color(0.75, 0.55, 0.3))
+				ItemDef.Effect.DIZZY: fx.burst("stink", pos); hud.pop("PHEW!", pos, Color(0.75, 0.9, 0.3))
+				ItemDef.Effect.FREEZE: _show("ice", shown[e[1]]); hud.pop("BRRR!", pos, Color(0.7, 0.95, 1))
+				ItemDef.Effect.SLIP: hud.pop("WHOOPS!", pos, Color(1, 0.9, 0.3)); Sfx.world("slip", pos)
+				ItemDef.Effect.SLOW: _show("sticky_slime", shown[e[1]]); hud.pop("YUCK!", pos, Color(0.5, 1, 0.4))
+			if _mine(e[1]) and e[2] == ItemDef.Effect.SLOW: Sfx.personal("slime")
+		Ev.IMMUNE:
+			if _mine(e[1], e[2]): Sfx.personal("shield", -8.0)
+		Ev.EXPLODE: _explosion(e[1], e[2])
+
+func _hit(e: Array) -> void:
+	var by: int = e[1]
+	var vic: int = e[2]
+	var dmg: int = e[3]
+	var kind: int = e[4]
+	rigs[vic].hurt()
+	var at := shown[vic] + Vector3.UP
+	var from := shown[vic] - shown[by] if by >= 0 else Vector3.ZERO
+	from.y = 0.0
+	match kind:
+		1: _show("punch_hit", shown[vic], from, 1.6)
+		2: _show("kick_hit", shown[vic], from, 1.35)
+		50: _show("fire", shown[vic])     # lava
+		101: _show("hammer_hit", shown[vic], from, 1.6)
+		_: fx.burst("star", at, Color(0, 0, 0, 0), 1.1)
+	var involved := _mine(by, vic)
+	if dmg > 0 and (involved or by < 0): hud.pop(str(dmg), at, Color(1, 0.35, 0.25) if vic == me else Color.WHITE, 1.1 if involved else 0.8)
+	if involved and kind in [1, 2, 3, 101, 105, 118] and randf() < 0.45:
+		hud.pop({1: ["POW!", "BIFF!", "BAP!"], 2: ["WHAM!", "BOOT!", "THWACK!"], 3: ["CRASH!", "SPLAT!", "THUD!"], 101: ["SMASH!", "BLAM!", "WHACK!"], 105: ["BONG!", "CLANG!", "GONG!"], 118: ["BOING!", "SPROING!", "KAPOW!"]}[kind].pick_random(), at + Vector3.UP * 1.9, Color(1, 0.9, 0.2), 1.4)
+	# Personal hit sounds exist only for the two people involved.
+	if not involved: return
+	if kind == 1: Sfx.blow("punch", vic == me)
+	elif kind == 2: Sfx.blow("kick", vic == me)
+	elif kind == 3: Sfx.blow("hit", vic == me)
+	elif kind == 50: Sfx.personal("sizzle")
+	elif kind > 100 and Defs.item(kind - 100).kind in [ItemDef.Kind.MELEE, ItemDef.Kind.IMPACT, ItemDef.Kind.ROLLER]: Sfx.blow(ITEM_SOUND[kind - 100], vic == me)
+	if vic == me:
+		Sfx.voice("ouch", info[me].chr)
+		_shake = maxf(_shake, 0.25 + dmg * 0.012)
+	elif randf() < 0.25: Sfx.voice("ouch", info[vic].chr, false, -8.0)      # the one you hit
+
+func _explosion(type: int, at: Vector3) -> void:
+	var def := Defs.item(type)
+	var near := _near(at)
+	var pos := Vector3(at.x, arena.floor_at(at.x, at.z, at.y + 0.3, clock), at.z)
+	if absf(pos.y - at.y) > 1.5: pos = at     # over a pit
+	match type:
+		2, 3, 20:
+			if near: fx.blast("tnt_explosion", pos, maxf(def.radius, 1.8), CrazyLlamaVFX.ORANGE)
+			hud.pop("BOOM!" if type != 20 else "SURPRISE!", pos, Color(1, 0.6, 0.15), 1.9)
+			if type == 20: Sfx.world("surprise", pos)
+			Sfx.world("boom", pos, 3.0)
+		11: if near: fx.blast("ice", pos, def.radius, CrazyLlamaVFX.CYAN)
+		12: if near: fx.blast("electric_shock", pos, def.radius, CrazyLlamaVFX.BLUE)
+		15:
+			if near: for i in 3: fx.play("dust_knockback", pos, Vector3.BACK.rotated(Vector3.UP, i * TAU / 3), 1.5)
+			fx.burst("wind", pos, Color(0, 0, 0, 0), 1.5); hud.pop("WHOOOSH!", pos, Color(0.85, 0.92, 1), 1.6)
+		17: fx.burst("stink", pos, Color(0, 0, 0, 0), 1.7)
+		19: fx.burst("splash", pos, Color(0, 0, 0, 0), 1.6); hud.pop("SPLOOSH!", pos, Color(0.5, 0.8, 1), 1.3)
+		24: if near: fx.blast("healing", pos, def.radius, CrazyLlamaVFX.GREEN)
+	if type in [11, 12, 15, 17, 19, 24]: Sfx.world(ITEM_SOUND[type], pos, 1.0)
+	if me >= 0: _shake = maxf(_shake, clampf(0.8 - shown[me].distance_to(pos) * 0.07, 0.0, 0.7) * (1.0 if type in [2, 3, 15, 20] else 0.4))
+
+func _hazard_fired(h: Hazard, pos: Vector3) -> void:
+	match h.kind:
+		Hazard.Kind.HAMMER: Sfx.world("slam", pos, 1.0); _show("hammer_hit", pos, Vector3.ZERO, 1.7)
+		Hazard.Kind.STEAM: Sfx.world("steam", pos, -4.0)
+		Hazard.Kind.FALLING:
+			var logs := h.part == "logs"
+			Sfx.world("slam" if logs else "icefall", pos)
+			for k in [-2.0, 0.0, 2.0]: _show("dust_knockback" if logs else "ice", pos + Vector3(k, 0, 0), Vector3(k, 0, 0.1), 1.3)
+
+func _phase_changed() -> void:
+	match phase:
+		MatchSim.Phase.COUNTDOWN:
+			for id in pickups: pickups[id].node.queue_free()
+			pickups.clear()
+			fx.pack.clear_all()
+			hud.banner("ROUND %d" % round_no if best_of > 1 else "GET READY!", 2.5)
+		MatchSim.Phase.PLAY:
+			hud.banner("GO!", 1.0)
+			Sfx.personal("go", 0.0, 0.0)
+		MatchSim.Phase.OVERTIME:
+			hud.banner("OVERTIME! Items everywhere!", 2.5)
+			Sfx.personal("go", 0.0, 0.0)
+		MatchSim.Phase.ROUND_END: hud.banner("%s" % _winner_text("takes the round!"), 4.5)
+		MatchSim.Phase.MATCH_END:
+			if _over: return
+			_over = true
+			hud.banner(_winner_text("WINS!"), 2.0)
+			get_tree().create_timer(1.6).timeout.connect(func(): finished.emit({"winner": winner, "scores": scores, "wins": wins, "info": info, "ffa": ffa, "me": me, "best_of": best_of}))
+
+func team_name(t: int) -> String:
+	return info[t].name if ffa else ["RED TEAM", "BLUE TEAM"][t]
+
+func _winner_text(what: String) -> String:
+	return "DRAW!" if winner < 0 else "%s %s" % [team_name(winner), what]

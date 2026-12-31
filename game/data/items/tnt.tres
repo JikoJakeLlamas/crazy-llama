@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_j1p6h"]
+
+[resource]
+script = ExtResource("1_j1p6h")
+id = 3
+title = "TNT"
+hint = "Throw it and run"
+kind = 2
+rarity = 2
+damage = 25
+knockback = 10.0
+effect = 7
+radius = 3.4
+fuse = 1.4
+color = Color(0.9, 0.15, 0.1, 1)

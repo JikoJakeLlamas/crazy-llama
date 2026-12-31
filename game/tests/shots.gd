@@ -1,0 +1,330 @@
+extends Node
+## Drives the real app through its screens in a window and saves screenshots.
+## Usage: godot --path game res://tests/shots.tscn -- <output folder> <menus|match arena seconds|results> [ffa]
+var app: App
+var out := ""
+var brain: BotBrain
+var frames := 0
+var spent := 0.0
+var slowest := 0.0
+
+func _ready() -> void:
+	var a := OS.get_cmdline_user_args()
+	out = a[0]
+	get_window().size = Vector2i(1280, 720)
+	for s in a: if s.begins_with("size="): get_window().size = Vector2i(int(s.get_slice("=", 1).get_slice("x", 0)), int(s.get_slice("x", 1)))
+	for s in a: if s.begins_with("zoom="): Settings.data.zoom = float(s.get_slice("=", 1))
+	app = App.new()
+	add_child(app)
+	Settings.frozen = true
+	Settings.data.name = "Tester"
+	Settings.data.quality = 0 if "low" in a else 1
+	Settings.apply(get_viewport())
+	if "uncapped" in a:
+		Engine.max_fps = 0
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Net.failed.connect(func(m): print("net error: ", m))
+	Net.connection_lost.connect(func(m, _r): print("lost: ", m))
+	get_tree().create_timer(50.0).timeout.connect(func(): print("WATCHDOG"); get_tree().quit(1))
+	await wait(0.3)
+	if a[1] == "menus": await menus()
+	elif a[1] == "poses": await poses()
+	elif a[1] == "looks": await looks()
+	elif a[1] == "moves": await moves()
+	elif a[1] == "world": await world()
+	else: await match_(int(a[2]), float(a[3]), "ffa" in a, "touch" in a, "results" in a)
+	Net.close()
+	get_tree().quit()
+
+func wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+func shot(n: String) -> void:
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_jpg("%s/%s.jpg" % [out, n], 0.82)
+
+## Look number i of a varied but fixed series.
+static func some_look(i: int) -> int:
+	var c := 0
+	for s in Avatar.COUNT.size(): c = Avatar.with(c, s, i if s < 2 else i / 2 + s * (i % 3))
+	return c
+
+func menus() -> void:
+	await wait(1.0); await shot("home")
+	Settings.data.avatar = some_look(7)
+	app.characters(); await wait(0.9); await shot("characters")
+	for b in app.root.find_children("*", "Button", true, false):
+		if b.text == "Female": b.pressed.emit(); break
+	(app.root.find_child("HairNext", true, false) as Button).pressed.emit()
+	await wait(0.9); await shot("characters_face")
+	app.how_to(); await wait(0.4); await shot("howto")
+	for b in app.root.find_children("*", "Button", true, false):
+		if b.text == "Items": b.pressed.emit(); break
+	await wait(0.2); await shot("howto_items")
+	app.settings(); await wait(0.4); await shot("settings")
+	app.online(); await wait(0.5); await shot("online")
+	app.lan_screen(); await wait(0.5); await shot("lan")
+	app.create_room(); await wait(0.4); await shot("create")
+
+func match_(arena: int, secs: float, ffa: bool, touch: bool, to_results: bool) -> void:
+	app.lan = true
+	app.cfg.merge({"arena": arena, "size_a": 10, "size_b": 10, "ffa": ffa, "bots": true, "difficulty": 1, "name": "Test room"}, true)
+	Net.player_name = "Tester"
+	print("host: ", error_string(Net.host(7790 + arena, 19, 1, true)))
+	await wait(0.5)
+	await shot("lobby%d" % arena)
+	Net.request(Net.C2S.START)
+	await wait(0.3)
+	print("after start: screen ", app.screen, ", room playing ", Net.room.get("playing"))
+	var g := app.game
+	if not g: get_tree().quit(1); return
+	if touch: g.pad.touch = true
+	var sim: MatchSim = Net.server.rooms.values()[0].sim
+	brain = BotBrain.new(0, 1, 7)
+	g.bot_input = func():
+		sim.path_budget = 3
+		return brain.tick(sim, sim.players[g.me]) if sim.in_play() else [Vector2.ZERO, 0]
+	await wait(0.4)
+	await shot("arena%d_a" % arena)
+	sim.phase_t = minf(sim.phase_t, 0.3)
+	await wait(0.6)
+	if "effects" in OS.get_cmdline_user_args(): await effects(g)
+	if "bars" in OS.get_cmdline_user_args(): await bars(g, sim)
+	if "buttons" in OS.get_cmdline_user_args(): await buttons(g, sim)
+	frames = 0; spent = 0.0; slowest = 0.0
+	for i in 3:
+		await wait(secs / 3.0)
+		await shot("arena%d_%s" % [arena, "bcd"[i]])
+	print("arena %d: %.1f fps average, slowest frame %.0f ms, draw calls %d, primitives %d, sounds %s" % [arena, frames / spent, slowest * 1000, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), Sfx.played])
+	if to_results:
+		sim.scores[0] += 100
+		sim.phase_t = 0.1
+		await wait(4.0)
+		await shot("results%d" % arena)
+
+## Health bars in every state, on characters lined up around the local player.
+func bars(g: GameView, sim: MatchSim) -> void:
+	HealthBar.texture().get_image().save_png(out + "/bar_atlas.png")
+	var m := sim.players[g.me].pos
+	for i in 6:
+		var p := sim.players[i + 1 if i + 1 != g.me else 9]
+		p.reset_life()
+		p.pos = m + Vector3(0.41, 0, -0.41).normalized() * ((i % 3 - 1) * 3.2) + Vector3(1, 0, 1).normalized() * (3.0 if i < 3 else -3.0)
+		p.protect = 0.0
+		p.hp = [100, 72, 45, 20, 88, 60][i]
+		if i == 1: p.shield_hp = 40; p.shield_t = 9.0
+		if i == 4: p.invincible_t = 9.0; p.speed_t = 9.0
+		if i == 5: p.item = 10; p.item_uses = 1
+	sim.players[g.me].protect = 0.0
+	sim.players[g.me].hp = 100
+	await wait(0.12)
+	sim.players[g.me].hp = 55
+	await wait(0.16)
+	await shot("bars_hit")
+	await wait(0.4)
+	sim.players[g.me].hp = 22
+	await wait(0.5)
+	await shot("bars_low")
+	sim.players[g.me].hp = 90
+	await wait(0.3)
+	await shot("bars_heal")
+	var im := get_viewport().get_texture().get_image()
+	im = im.get_region(Rect2i(480, 180, 320, 220))
+	im.resize(1280, 880, Image.INTERPOLATE_NEAREST)
+	im.save_png(out + "/bars_zoom.png")
+
+## Every effect of the VFX pack around the local player, through the game camera.
+func effects(g: GameView) -> void:
+	var right := Vector3(GameView.CAM_DIR.z, 0, -GameView.CAM_DIR.x).normalized()
+	var down := Vector3(GameView.CAM_DIR.x, 0, GameView.CAM_DIR.z).normalized()
+	for k in 3:
+		g.fx.pack.clear_all()
+		for i in 6:
+			var id := CrazyLlamaVFX.EFFECTS[k * 6 + i]
+			var at := g.shown[g.me] + right * ((i % 3 - 1) * 5.0) + down * ((i / 3) * 5.0 - 2.0)
+			if id == "tnt_explosion": g.fx.blast(id, at, 3.4, CrazyLlamaVFX.ORANGE)
+			else: g._show(id, at + Vector3.UP * (0.8 if id in ["rocket_trail", "throw_arc"] else 0.0), right, 1.2)
+		await wait(0.13)
+		await shot("effects%d" % k)
+		await wait(0.5)
+
+func _process(dt: float) -> void:
+	frames += 1
+	spent += dt
+	slowest = maxf(slowest, dt)
+
+## Every hairdo, body and face of both characters, up close.
+func looks() -> void:
+	app.ui.visible = false
+	app.stage.queue_free()
+	var st := Stage.new()
+	add_child(st)
+	st.lobby()
+	st.set_process(false)
+	var row := func(name_: String, codes: Array, face: bool, back: bool) -> void:
+		for r in st.rigs: r.queue_free()
+		st.rigs.clear()
+		for i in codes.size():
+			var r := st._person(codes[i], Vector3((i - (codes.size() - 1) / 2.0) * (0.56 if face else 1.2), 0, 0), 0, PI if back else -0.25)
+			r._blink = 99.0; r._idle_at = 999.0
+			for k in 6: r.animate(0.03)
+		var y := 1.42 if face else 0.95
+		st.cam.look_at_from_position(Vector3(0, y, 0.72 * codes.size() * 0.56 + 0.9 if face else 6.2), Vector3(0, y, 0))
+		await wait(0.1)
+		await shot(name_)
+	for g in 2:
+		var base := Avatar.with(Avatar.with(0, 0, g), Avatar.SKIN, 1)
+		var hairs := range(11).map(func(i): return Avatar.with(base, Avatar.HAIR, i))
+		for k in 3:
+			await row.call("look%d_hair%d" % [g, k], hairs.slice(k * 4, k * 4 + 4), true, false)
+			await row.call("look%d_back%d" % [g, k], hairs.slice(k * 4, k * 4 + 4), true, true)
+		var h := Avatar.with(base, Avatar.HAIR, 2)
+		for s in [Avatar.EYES, Avatar.NOSE, Avatar.BROWS, Avatar.MOUTH]:
+			await row.call("look%d_%s" % [g, Avatar.SLOTS[s].to_lower()], range(6).map(func(i): return Avatar.with(h, s, i)), true, false)
+		await row.call("look%d_body" % g, range(4).map(func(i): return Avatar.with(Avatar.with(h, Avatar.BODY, i), Avatar.SKIN, i)), false, false)
+
+## Every punch and kick from the side, shortly before, at and after the moment they land.
+func moves() -> void:
+	app.ui.visible = false
+	app.stage.queue_free()
+	var st := Stage.new()
+	add_child(st)
+	st.lobby()
+	st.set_process(false)
+	for i in 16:
+		var r := st._person(some_look(i), Vector3((i % 8 - 3.5) * 1.5, 4.0 if i < 8 else 0.0, 0), 0)
+		r.rotation.y = PI / 2
+		r._idle_at = 999.0; r._blink = 99.0
+		r.state = SimPlayer.St.ATTACK
+		for n in 20: r.animate(1.0 / 60)
+		r.attack(1 if i < 8 else 2, i % 8)
+	for f in 24:
+		for r in st.rigs: r.animate(1.0 / 60)
+		if not f + 1 in [4, 8, 13, 24]: continue
+		for y in [4.0, 0.0]:
+			st.cam.set_orthogonal(6.9, 0.1, 50.0)
+			st.cam.look_at_from_position(Vector3(0, y + 1.0, 9.0), Vector3(0, y + 1.0, 0))
+			await shot("%s%02d" % ["punch" if y > 0.0 else "kick", f + 1])
+
+## 20 different looks, then the same bodies in the main animation states.
+func poses() -> void:
+	app.ui.visible = false
+	app.stage.queue_free()
+	var st := Stage.new()
+	add_child(st)
+	st.lobby()
+	st._cam_pos = Vector3(0, 2.2, 13.5)
+	st._cam_look = Vector3(0, 1.9, 0)
+	for c in 20: st._person(some_look(c), Vector3((c / 2 - 4.5) * 1.35, 2.35 if c % 2 == 0 else 0.0, 0), 0)
+	st.set_process(false)
+	st.cam.look_at_from_position(st._cam_pos, st._cam_look)
+	for r in st.rigs: r._idle_at = 999.0; r._blink = 99.0
+	for i in 10:
+		for r in st.rigs: r.animate(0.03)
+	await shot("cast")
+	var S_ := SimPlayer.St
+	var list := [[S_.NORMAL, 0, 0, 6.0], [S_.ATTACK, 1, 0, 0.0], [S_.ATTACK, 2, 0, 0.0], [S_.ATTACK, 3, 1, 0.0], [S_.NORMAL, 0, 7, 0.0], [S_.NORMAL, 0, 3, 0.0], [S_.NORMAL, 0, 5, 0.0], [S_.NORMAL, 0, 2, 0.0], [S_.STUN, 0, 0, 0.0], [S_.HELD, 0, 0, 0.0],
+		[S_.DEAD, 0, 0, 0.0], [S_.SLIP, 0, 0, 0.0], [S_.NORMAL, -1, 0, 0.0], [S_.NORMAL, -2, 0, 0.0], [S_.NORMAL, -3, 0, 0.0], [S_.NORMAL, -4, 0, 0.0], [S_.NORMAL, -5, 0, 0.0], [S_.NORMAL, 9, 0, 0.0], [S_.NORMAL, 5, 0, 0.0], [S_.DODGE, 0, 0, 0.0]]
+	for i in 20:
+		var r := st.rigs[i]
+		var l: Array = list[i]
+		r.position = Vector3((i % 10 - 4.5) * 1.35, 2.35 if i < 10 else 0.0, 0)
+		r.rotation.y = 0.7
+		r.state = l[0]
+		r.held_item = l[2]
+		r.speed = l[3]
+		if l[1] < 0: r.stage = l[1]; r.rotation.y = 0.0
+		elif l[1] == 5: r.stage = 5; r.rotation.y = 0.0
+		elif l[1] == 9: r.dizzy = true
+		for k in 11:
+			if k == 4 and l[1] in [1, 2, 3]: r.attack(l[1])
+			r.animate(0.03)
+	await shot("poses")
+
+## Every arena with its hazards, seen through the game camera, then the 25 items.
+func world() -> void:
+	app.ui.visible = false
+	app.stage.queue_free()
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.make_current()
+	var spots := [[Vector3(30, 0, 31), Vector3(13, 0, 30), Vector3(22, 0, 44), Vector3(10, 3.1, 10)], [Vector3(30, 0, 31), Vector3(30, 0, 19), Vector3(16, 0, 34), Vector3(13, 3.1, 9)],
+		[Vector3(30, 0, 30), Vector3(18, 0, 22), Vector3(30, 0, 44), Vector3(50, 3.1, 9)], [Vector3(18, 0, 26), Vector3(43, 0, 36), Vector3(30, 3.1, 6), Vector3(8, 0, 48)],
+		[Vector3(30, 0, 33), Vector3(30, 0, 21), Vector3(48, 0, 36), Vector3(30, 3.1, 6)]]
+	for i in 5:
+		var g := Node3D.new()
+		add_child(g)
+		var v := GameView.new()
+		v.arena = Arena.get_arena(i)
+		v.view = ArenaView.new()
+		v.add_child(v.view)
+		v.view.setup(v.arena)
+		v._lights()
+		g.add_child(v)
+		v.set_process(false); v.set_physics_process(false)
+		var who := Rig.new()
+		who.set_character(some_look(i * 3))
+		g.add_child(who)
+		for r in 6: who.animate(0.03)
+		cam.fov = 40.0; cam.near = 1.0; cam.far = 200.0
+		RenderingServer.global_shader_parameter_set("focus_pos", Vector3(30, 50, 30))
+		v.view.animate(2.0)
+		cam.look_at_from_position(Vector3(30, 72, 74), Vector3(30, 0, 33))
+		await wait(0.2)
+		await shot("w%d_all" % i)
+		for k in 4:
+			var at: Vector3 = spots[i][k]
+			at.y = v.arena.floor_at(at.x, at.z, at.y + 0.3, 0.0)
+			who.position = at
+			RenderingServer.global_shader_parameter_set("focus_pos", at + Vector3.UP * 0.8)
+			v.view.animate([3.3, 3.95, 4.4, 1.0][k] if i != 4 else [2.0, 1.2, 3.6, 1.0][k])
+			cam.position = at + Vector3(0, 0.6, 0) + GameView.CAM_DIR * 25.0
+			cam.look_at_from_position(cam.position, cam.position - GameView.CAM_DIR)
+			await wait(0.12)
+			await shot("w%d_%d" % [i, k])
+		g.queue_free()
+		await wait(0.05)
+	var st := Stage.new()
+	add_child(st)
+	st.lobby()
+	st.set_process(false)
+	cam.make_current()
+	cam.fov = 30.0
+	cam.look_at_from_position(Vector3(0, 3.4, 19), Vector3(0, 2.6, 0))
+	for t in range(1, 26):
+		var m := MeshInstance3D.new()
+		m.mesh = ItemModels.mesh(t)
+		m.rotation.y = -0.4
+		m.position = Vector3(((t - 1) % 9 - 4) * 1.5, 4.8 - ((t - 1) / 9) * 1.7, 2)
+		add_child(m)
+	for k in 9:
+		var r := Rig.new()
+		r.set_character(some_look(k * 2))
+		r.position = Vector3((k - 4) * 1.5, -0.5, 2)
+		r.held_item = [1, 5, 18, 2, 10, 7, 3, 25, 21][k]
+		add_child(r)
+		for n in 12: r.animate(0.03)
+	await wait(0.2)
+	await shot("w_items")
+
+## The controls of the screen: with empty hands, pressed, steering, and with every kind of item.
+func buttons(g: GameView, sim: MatchSim) -> void:
+	var me := sim.players[g.me]
+	var u := minf(g.pad.size.y / 720.0, g.pad.size.x / 1000.0)
+	g.bot_input = func(): return [Vector2.ZERO, 0]
+	me.item = 0; me.holding = -1; me.protect = 9.0
+	await wait(0.3)
+	await shot("buttons_empty")
+	g.pad._grab(0, Vector2(g.pad.size.x * 0.2, g.pad.size.y * 0.65)); g.pad._drag(g.pad._origin + Vector2(60, -35) * u)
+	g.pad._flash = {1: TouchPad.PRESS * 0.6, 4: TouchPad.PRESS * 0.9}
+	await wait(0.02)
+	await shot("buttons_pressed")
+	g.pad._stick = -1
+	var kinds := {}
+	for t in range(1, 26):
+		var k := Defs.item(t).kind
+		if kinds.has(k): continue
+		kinds[k] = true
+		me.item = t; me.item_uses = 1; me.protect = 9.0; me.hp = 100
+		await wait(0.35)
+		await shot("buttons_item%d" % t)

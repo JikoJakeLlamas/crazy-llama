@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_fd7rc"]
+
+[resource]
+script = ExtResource("1_fd7rc")
+id = 21
+title = "Healing Potion"
+hint = "Use: +25 HP"
+kind = 6
+knockback = 0.0
+effect = 8
+radius = 0.4
+amount = 25
+color = Color(1, 0.3, 0.45, 1)

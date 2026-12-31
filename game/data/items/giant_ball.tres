@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_mr5be"]
+
+[resource]
+script = ExtResource("1_mr5be")
+id = 10
+title = "Giant Ball"
+hint = "Shoves everybody"
+kind = 4
+rarity = 1
+damage = 10
+knockback = 11.0
+radius = 0.9
+heavy = true
+bounce = 0.6
+color = Color(1, 0.4, 0.7, 1)

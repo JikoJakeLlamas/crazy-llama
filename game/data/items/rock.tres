@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_pc3sn"]
+
+[resource]
+script = ExtResource("1_pc3sn")
+id = 6
+title = "Rock"
+hint = "Simple. Classic"
+damage = 10
+radius = 0.4
+bounce = 0.2
+color = Color(0.55, 0.55, 0.55, 1)

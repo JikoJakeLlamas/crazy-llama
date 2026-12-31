@@ -1,0 +1,15 @@
+# Copy to /etc/systemd/system/, then: systemctl enable --now crazy-llama
+[Unit]
+Description=Crazy Llama game server
+After=network-online.target
+
+[Service]
+User=llama
+ExecStart=/opt/godot --headless --path /srv/game -- --server --port 7777 --rooms 10 --peers 200
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_hd5cg"]
+
+[resource]
+script = ExtResource("1_hd5cg")
+id = 4
+title = "Bowling Ball"
+hint = "Rolls through people"
+kind = 4
+damage = 15
+knockback = 6.0
+radius = 0.45
+heavy = true
+bounce = 0.05
+color = Color(0.2, 0.2, 0.6, 1)

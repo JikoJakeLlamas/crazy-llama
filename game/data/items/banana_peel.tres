@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_glao0"]
+
+[resource]
+script = ExtResource("1_glao0")
+id = 14
+title = "Banana Peel"
+hint = "You know what it does"
+kind = 5
+knockback = 0.0
+effect = 4
+effect_time = 0.9
+radius = 0.6
+bounce = 0.0
+color = Color(1, 0.88, 0.2, 1)

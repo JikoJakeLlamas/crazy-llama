@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_58e2n"]
+
+[resource]
+script = ExtResource("1_58e2n")
+id = 19
+title = "Water Balloon"
+hint = "Splash"
+kind = 2
+damage = 5
+knockback = 4.0
+radius = 1.9
+bounce = 0.0
+color = Color(0.2, 0.55, 1, 1)

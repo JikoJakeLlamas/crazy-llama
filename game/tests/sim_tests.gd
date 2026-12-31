@@ -1,0 +1,497 @@
+extends SceneTree
+## Headless rule tests. Usage: godot --headless --path game -s res://tests/sim_tests.gd -- <suite> [args]
+## Suites: arena, combat, items, rules, soak <arena> <seconds>
+const St := SimPlayer.St
+const DT := 1.0 / 30.0
+var fails := 0
+var checks := 0
+
+func ok(c: bool, what: String) -> void:
+	checks += 1
+	if not c:
+		fails += 1
+		print("  FAIL: ", what)
+
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	var suite: String = a[0] if a.size() > 0 else "all"
+	var t0 := Time.get_ticks_msec()
+	if suite in ["arena", "all"]: test_arena()
+	if suite in ["combat", "all"]: test_combat()
+	if suite in ["items", "all"]: test_items()
+	if suite in ["rules", "all"]: test_rules()
+	if suite == "soak": soak(int(a[1]), float(a[2]))
+	if suite == "all": soak(0, 60.0)
+	print("%s: %d checks, %d failed, %d ms" % [suite, checks, fails, Time.get_ticks_msec() - t0])
+	quit(1 if fails else 0)
+
+func duel(extra := {}, n := 2) -> MatchSim:
+	var c := {"arena": 0, "seed": 5, "ffa": false}
+	c.merge(extra, true)
+	var r := []
+	for i in n: r.append({"name": "P%d" % i, "chr": i, "team": i % 2, "peer": i + 10})
+	var s := MatchSim.new(c, r)
+	while s.phase == MatchSim.Phase.COUNTDOWN: s.step()
+	s.pickups.clear()
+	s.pending.clear()
+	for i in n: put(s, i, Vector3(24.5 + i, 0, 46.5), 0.0)
+	return s
+
+func put(s: MatchSim, i: int, pos: Vector3, yaw := 0.0) -> void:
+	var p := s.players[i]
+	p.reset_life()
+	p.pos = pos
+	p.yaw = yaw
+
+func press(s: MatchSim, i: int, b: int, mv := Vector2.ZERO) -> void:
+	s.push_input(i, s.players[i].ack + 1, mv, b)
+	s.step()
+
+func run(s: MatchSim, secs: float) -> void:
+	for i in roundi(secs / DT): s.step()
+
+func has_event(s: MatchSim, e: int) -> bool:
+	return s.events.any(func(x): return x[0] == e)
+
+func test_arena() -> void:
+	for i in 5:
+		var t0 := Time.get_ticks_msec()
+		var a := Arena.get_arena(i)
+		var ms := Time.get_ticks_msec() - t0
+		var ups := a.item_spots.filter(func(p): return p.y > 2.0).size()
+		var up_safe := a.safe.filter(func(p): return p.y > 2.0).size()
+		var up_cells := 0
+		var up_nav := 0
+		for c in 3600:
+			if a._walkable(c + 3600):
+				up_cells += 1
+				if a.nav.has_point(c + 3600): up_nav += 1
+		print("  %s: nav %d, safe %d (%d up), items %d (%d up), upper cells %d/%d reachable, hazards %d, build %d ms" % [a.title, a.nav.get_point_count(), a.safe.size(), up_safe, a.item_spots.size(), ups, up_nav, up_cells, a.hazards.size(), ms])
+		ok(a.g.size() == 3600, "60x60 cells")
+		ok(a.item_spots.size() >= 28, a.title + ": about 30 item spots")
+		ok(ups >= 8, a.title + ": upstairs items")
+		ok(up_nav == up_cells, a.title + ": whole second floor reachable")
+		ok(a.safe.size() > 600, a.title + ": enough safe spawns")
+		for p in a.item_spots:
+			ok(not a.is_danger(p) and not a.solid(p + Vector3.UP * 0.5), a.title + ": item spot safe %s" % p)
+		for h in a.hazards:
+			ok(h.dmg <= 15, "hazard damage cap")
+			if h.kind != Hazard.Kind.ROLLER:
+				var warned := false
+				for k in 400:
+					if h.warning(k * DT) > 0.0 and h.warning(k * DT) < 1.0: warned = true
+				ok(warned or h.kind in [Hazard.Kind.PENDULUM, Hazard.Kind.SPIN], "hazard is telegraphed")
+		for c in 3600:
+			var o := c / 60 * 60 + 59 - c % 60
+			ok(a.up[c] == a.up[o] and (c / 60 > 18 or absf(a.ground(c % 60 + 0.5, c / 60 + 0.5) - a.ground(59.5 - c % 60, c / 60 + 0.5)) < 0.01), a.title + ": both sides equal at %d" % c)
+	# Walk up every staircase and ramp with real movement, and into every railing.
+	for i in 5:
+		var a := Arena.get_arena(i)
+		var ways := [[Vector2(11, 24), Vector2(0, -1)], [Vector2(49, 24), Vector2(0, -1)], [Vector2(1.8, 23.6), Vector2(0.3511, -0.9363)], [Vector2(58.2, 23.6), Vector2(-0.3511, -0.9363)]]
+		for w in ways:
+			var p := _walker(a, w[0])
+			for k in 75: p.step(w[1], 0, a, k * DT)
+			ok(p.pos.y > 3.0 and p.pos.z < 15.0, "%s: way up from %s, got to %s" % [a.title, w[0], p.pos])
+		for w in [[Vector2(12, 6), Vector2(0, -1)], [Vector2(4, 9), Vector2(-1, 0)], [Vector2(56, 9), Vector2(1, 0)], [Vector2(28, 6), Vector2(0, 1)], [Vector2(28, 7), Vector2(0, -1)]]:
+			var p := _walker(a, w[0], Arena.UP)
+			for k in 60: p.step(w[1], 0, a, k * DT)
+			ok(p.pos.y > 3.0, "%s: railing stops someone walking %s from %s" % [a.title, w[1], w[0]])
+			# Thrown hard and low, it still holds. A high throw goes over.
+			p = _walker(a, w[0], Arena.UP)
+			p.state = SimPlayer.St.LAUNCH; p.launch_left = 6.0; p.vel = Vector3(w[1].x, 0, w[1].y) * 14.0
+			for k in 12: p.step(Vector2.ZERO, 0, a, k * DT)
+			ok(p.pos.y > 3.0, "%s: railing holds a low throw %s" % [a.title, w[1]])
+		var q := _walker(a, Vector2(12, 13), Arena.UP)
+		for k in 40: q.step(Vector2(0, 1), 0, a, k * DT)
+		ok(q.pos.z > 15.0, a.title + ": the front of the deck is open")
+	# Moving floors
+	var f := Arena.get_arena(0)
+	var b := _walker(f, Vector2(11, 27))
+	for k in 30: b.step(Vector2.ZERO, 0, f, k * DT)
+	ok(b.pos.z > 29.0 and absf(b.pos.y - 0.5) < 0.05, "the left belt runs towards the camera (%s)" % b.pos)
+	b = _walker(f, Vector2(49, 33))
+	for k in 30: b.step(Vector2.ZERO, 0, f, k * DT)
+	ok(b.pos.z < 31.0, "the right belt runs the other way")
+	var g := Arena.get_arena(1)
+	b = _walker(g, Vector2(32.8, 31), 1.0)
+	for k in 30: b.step(Vector2.ZERO, 0, g, k * DT)
+	ok(Vector2(b.pos.x - 30, b.pos.z - 31).length() < 3.5 and b.pos.z < 30.0, "the merry-go-round turns people (%s)" % b.pos)
+	b = _walker(g, Vector2(15, 39))
+	var high := 0.0
+	for k in 60:
+		b.step(Vector2(0, -1), 0, g, k * DT)
+		high = maxf(high, b.pos.y)
+	ok(high > 2.0, "trampolines bounce (%.2f)" % high)
+	b = _walker(g, Vector2(16.0, 17.3), 2.9)
+	for k in 45: b.step(Vector2.ZERO, 0, g, k * DT)
+	ok(b.pos.y < 1.0 and b.pos.z > 20.0, "slides go down (%s)" % b.pos)
+
+func _walker(a: Arena, at: Vector2, y := 0.0) -> SimPlayer:
+	var p := SimPlayer.new()
+	p.pos = Vector3(at.x, a.floor_at(at.x, at.y, y, 0.0), at.y)
+	p.on_floor = true
+	return p
+
+func test_combat() -> void:
+	var b := Defs.bal
+	var s := duel()
+	press(s, 0, Defs.B_PUNCH)
+	ok(s.players[1].hp == 100, "punch has a wind-up")
+	s.players[0].yaw = PI / 2
+	run(s, 0.3)
+	ok(s.players[1].hp == 90, "punch 10, hp %d" % s.players[1].hp)
+	s = duel()
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_KICK)
+	run(s, 0.6)
+	ok(s.players[1].hp == 85, "kick 15, hp %d" % s.players[1].hp)
+	ok(b.kick_cooldown > b.punch_cooldown and b.kick_knockback > b.punch_knockback, "kick slower and stronger")
+	# spam: no more punches than the cooldown allows
+	s = duel()
+	s.players[0].yaw = PI / 2
+	var swings := 0
+	for i in 60:
+		s.events.clear()
+		put(s, 1, Vector3(40, 0, 46.5))
+		press(s, 0, Defs.B_PUNCH)
+		if has_event(s, MatchSim.Ev.SWING): swings += 1
+	ok(swings <= 6, "punch spam limited: %d in 2 s" % swings)
+	# every look of the punch and the kick comes up, never twice in a row, and all hit the same
+	for kind in [1, 2]:
+		var seen := {}
+		var last := -1
+		var twice := 0
+		var odd := 0
+		s = duel()
+		for i in 150:
+			put(s, 0, Vector3(24.5, 0, 46.5), PI / 2); put(s, 1, Vector3(25.5, 0, 46.5))
+			s.players[0].state = SimPlayer.St.NORMAL; s.players[1].state = SimPlayer.St.NORMAL
+			s.players[1].hp = 100; s.players[1].combo = 0; s.players[1].protect = 0.0; s.players[1].vel = Vector3.ZERO
+			s.players[0].cd[["punch", "kick"][kind - 1]] = 0.0
+			s.events.clear()
+			press(s, 0, kind)
+			for e in s.events:
+				if e[0] == MatchSim.Ev.SWING:
+					if e[4] == last: twice += 1
+					last = e[4]
+					seen[last] = true
+			run(s, 0.3)
+			if s.players[1].hp != [90, 85][kind - 1]: odd += 1
+		ok(seen.size() == Defs.MOVES[kind] and seen.keys().min() == 0 and seen.keys().max() == Defs.MOVES[kind] - 1, "all looks of attack %d appear: %s" % [kind, seen.keys()])
+		ok(twice == 0, "attack %d repeated a look %d times" % [kind, twice])
+		ok(odd == 0, "attack %d: %d of 150 hits did different damage" % [kind, odd])
+	# grab, carry and throw
+	s = duel()
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[0].holding == 1 and s.players[1].hp == 100, "grab deals no damage")
+	press(s, 0, Defs.B_PUNCH); press(s, 0, Defs.B_KICK); press(s, 0, Defs.B_GRAB)
+	run(s, 0.3)
+	ok(s.players[1].hp == 100 and s.players[0].holding == 1, "no attacks while carrying")
+	var from := s.players[1].pos
+	press(s, 0, Defs.B_THROW)
+	var far := 0.0
+	for i in 60:
+		s.step()
+		far = maxf(far, Vector2(s.players[1].pos.x - from.x, s.players[1].pos.z - from.z).length())
+	ok(far > 1.5 and far <= b.player_throw_distance + 0.3, "opponent throw distance %.2f" % far)
+	ok(s.players[1].hp <= 85 and s.players[1].hp >= 80, "opponent throw 15-20, hp %d" % s.players[1].hp)
+	put(s, 0, s.players[1].pos - Vector3(1, 0, 0), PI / 2)
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[0].holding == -1, "cannot regrab at once")
+	s = duel()
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_GRAB)
+	run(s, b.hold_player_max + 0.1)
+	ok(s.players[0].holding == -1, "held players get free")
+	# throw from the second floor
+	s = duel()
+	put(s, 0, Vector3(33.0, 3, 35.5), 0.0)
+	put(s, 1, Vector3(33.0, 3, 36.5), 0.0)
+	press(s, 0, Defs.B_GRAB)
+	from = s.players[1].pos
+	press(s, 0, Defs.B_THROW)
+	run(s, 2.0)
+	ok(s.players[1].pos.y < 0.5, "thrown off the ledge")
+	ok(Vector2(s.players[1].pos.x - from.x, s.players[1].pos.z - from.z).length() <= b.player_throw_distance + 0.3, "vertical throw not longer")
+	ok(s.players[1].hp < 85 and s.players[1].hp >= 80, "drop adds damage up to 20, hp %d" % s.players[1].hp)
+	# teammates are safe, stun lock breaks
+	s = duel({}, 4)
+	put(s, 2, Vector3(25.5, 0, 46.5)); put(s, 1, Vector3(50, 0, 50)); put(s, 3, Vector3(52, 0, 50))
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_PUNCH)
+	run(s, 0.4)
+	ok(s.players[2].hp == 100, "no friendly fire")
+	s = duel()
+	var locked := 0.0
+	var longest := 0.0
+	for i in 300:
+		s.players[1].hp = 100
+		var v := s.players[1]
+		put(s, 0, v.pos - Vector3(1.0, 0, 0), PI / 2) if v.pos.x > 2 else put(s, 1, Vector3(30, 0, 46.5))
+		press(s, 0, Defs.B_PUNCH)
+		locked = 0.0 if s.players[1].can_act() else locked + DT
+		longest = maxf(longest, locked)
+	ok(longest < 1.6, "no stun lock, longest %.2f s" % longest)
+	# forged input
+	s = duel()
+	var x := s.players[0].pos
+	for i in 30: press(s, 0, 0, Vector2(9999, 0))
+	ok(s.players[0].pos.distance_to(x) < 6.6, "speed hack clamped")
+	s.push_input(0, 99999, Vector2(NAN, INF), 0)
+	s.step()
+	ok(is_finite(s.players[0].pos.x), "bad numbers ignored")
+
+func throw_test(s: MatchSim, type: int) -> void:
+	s.players[0].item = type
+	s.players[0].item_uses = Defs.item(type).uses
+
+## Poop on the face: staggers, gropes about, gets no aiming help, and the client predicts the same steps.
+func _blind_tests() -> void:
+	var secs := Defs.item(16).effect_time
+	for held in [false, true]:
+		var h := duel()
+		if held: h.players[1].state = St.HELD
+		h._hurt(h.players[1], 0, 0, Vector3.ZERO, ItemDef.Effect.POOP, secs, 116)
+		ok(h.players[1].poop_t > 3.0, "poop sticks to the face, held %s" % held)
+	var ends := []
+	for blind in [false, true]:
+		var s := duel()
+		put(s, 0, Vector3(30, 0, 45), 0.0)
+		put(s, 1, Vector3(5, 0, 5), 0.0)
+		var p := s.players[0]
+		if blind: p.poop_t = secs
+		var pred := Predictor.new(s.arena)
+		pred.me.slot = 0
+		pred.correct(s.tick, s.own_snapshot(0), p.yaw)
+		var off := 0.0
+		var worst := 0.0
+		for i in 32:     # short enough to stay clear of the hammers
+			var mv := Vector2(-1, 0)
+			pred.tick(mv, 0)
+			press(s, 0, 0, mv)
+			off = maxf(off, absf(p.pos.z - 45.0))
+			worst = maxf(worst, pred.me.pos.distance_to(p.pos))
+		ends.append([30.0 - p.pos.x, off])
+		ok(worst < 0.02, "steps are predicted, blind %s, off by %.3f m" % [blind, worst])
+	ok(ends[0][1] < 0.05 and ends[1][1] > 0.4, "the blind stagger off course: %.2f m, others %.2f m" % [ends[1][1], ends[0][1]])
+	ok(ends[1][0] < ends[0][0] * 0.65, "the blind are slow: %.1f of %.1f m" % [ends[1][0], ends[0][0]])
+	var s2 := duel()
+	put(s2, 0, Vector3(30, 0, 45), 0.0)
+	s2.players[0].poop_t = secs
+	var way := 0.0
+	for i in 60:
+		var from := s2.players[0].pos
+		press(s2, 0, 0)
+		way += from.distance_to(s2.players[0].pos)
+	ok(way > 0.8 and way < 4.0, "without the stick they feel their way %.1f m" % way)
+	put(s2, 0, Vector3(30, 0, 45), 0.0)
+	put(s2, 1, Vector3(30.7, 0, 45.7), 0.0)
+	s2.players[0].poop_t = secs
+	s2._assist(s2.players[0], 2.2, 0.35)
+	ok(s2.players[0].yaw == 0.0, "no aiming help for the blind")
+	s2.players[0].poop_t = 0.0
+	s2._assist(s2.players[0], 2.2, 0.35)
+	ok(s2.players[0].yaw != 0.0, "aiming help is back")
+	s2.players[0].poop_t = secs
+	run(s2, secs + 0.1)
+	ok(s2.players[0].poop_t == 0.0, "it wears off")
+
+func test_items() -> void:
+	var b := Defs.bal
+	ok(Defs.ITEM_COUNT == 25, "25 items")
+	var expected := {1: 20, 2: 25, 3: 25, 4: 15, 5: 15, 6: 10, 7: 10, 8: 10, 9: 15, 10: 10, 11: 5, 12: 5, 13: 0, 14: 0, 15: 10, 16: 0, 17: 5, 18: 20, 19: 5, 20: 15}
+	for t in expected: ok(Defs.item(t).damage == expected[t], "%s damage" % Defs.item(t).title)
+	for t in range(1, 26):
+		var def := Defs.item(t)
+		if def.kind == ItemDef.Kind.CONSUME: continue
+		for upstairs in 2:
+			var s := duel()
+			put(s, 1, Vector3(5, 0, 55))
+			if upstairs: put(s, 0, Vector3(35.0, 3, 36.4), 0.0)
+			else: put(s, 0, Vector3(5.0, 0, 41.0), 0.0)
+			throw_test(s, t)
+			var p0 := s.players[0].pos
+			press(s, 0, Defs.B_THROW)
+			ok(s.projs.size() == 1, "%s leaves the hand" % def.title)
+			var far := 0.0
+			for i in 240:
+				for j in s.projs: far = maxf(far, Vector2(j.pos.x - p0.x, j.pos.z - p0.z).length())
+				s.step()
+			var limit := b.rocket_range if t == 2 else b.max_throw_distance
+			ok(far <= limit + 0.05 and far > 0.8, "%s range %.2f (upstairs %d)" % [def.title, far, upstairs])
+			ok(s.projs.is_empty() or s.projs[0].armed, "%s ends" % def.title)
+	# each one against an enemy three metres ahead
+	for t in expected:
+		var def := Defs.item(t)
+		var s := duel()
+		put(s, 0, Vector3(5.0, 0, 41.0), 0.0)
+		put(s, 1, Vector3(5.0, 0, 42.2 if def.kind == ItemDef.Kind.MELEE else 43.4 if def.kind == ItemDef.Kind.TRAP else 44.0), PI)
+		throw_test(s, t)
+		s.events.clear()
+		press(s, 0, Defs.B_PUNCH if def.kind == ItemDef.Kind.MELEE else Defs.B_THROW)
+		var affected := false
+		var high := 0.0
+		for i in 100:
+			if t == 3 and s.projs.size() > 0: put(s, 1, s.projs[0].pos * Vector3(1, 0, 1) + Vector3(0, 0, 0.8))
+			s.step()
+			high = maxf(high, s.players[1].pos.y)
+			var v := s.players[1]
+			if v.state != St.NORMAL or v.slow_t > 0 or v.poop_t > 0 or v.dizzy_t > 0: affected = true
+		var lost := 100 - s.players[1].hp
+		ok(lost <= def.damage and (def.damage == 0 or lost >= def.damage / 2), "%s hurts %d of %d" % [def.title, lost, def.damage])
+		ok(affected, "%s has an effect" % def.title)
+		if t in [2, 3, 15]: ok(high > 0.8 and high < 3.0, "%s sends them flying %.1f m" % [def.title, high])
+	_blind_tests()
+	# consumables
+	var s := duel()
+	s.players[0].hp = 90
+	throw_test(s, 21)
+	press(s, 0, Defs.B_THROW)
+	ok(s.players[0].hp == 100, "healing never exceeds the maximum")
+	throw_test(s, 23)
+	press(s, 0, Defs.B_THROW)
+	s._hurt(s.players[0], 1, 25, Vector3.ZERO, 0, 0.0, 1)
+	ok(s.players[0].hp == 100 and s.players[0].shield_hp == 15, "shield soaks")
+	throw_test(s, 25)
+	press(s, 0, Defs.B_THROW)
+	s._hurt(s.players[0], 1, 50, Vector3.ZERO, 0, 0.0, 1)
+	ok(s.players[0].hp == 100, "invincible")
+	throw_test(s, 22)
+	press(s, 0, Defs.B_THROW)
+	run(s, 0.1)
+	ok(s.players[0].speed_mul > 1.3, "speed boost")
+	# team heal
+	s = duel({}, 4)
+	for p in s.players: p.hp = 50
+	put(s, 0, Vector3(5, 0, 41)); put(s, 2, Vector3(6, 0, 42)); put(s, 1, Vector3(4, 0, 42)); put(s, 3, Vector3(30, 0, 55))
+	for p in s.players: p.hp = 50
+	throw_test(s, 24)
+	press(s, 0, Defs.B_THROW)
+	run(s, 1.5)
+	ok(s.players[0].hp == 65 and s.players[2].hp == 65 and s.players[1].hp == 50, "team heal helps only the team: %d %d %d" % [s.players[0].hp, s.players[2].hp, s.players[1].hp])
+	# glove allows kick, hammer does not
+	s = duel()
+	put(s, 0, Vector3(5, 0, 41)); put(s, 1, Vector3(5, 0, 42))
+	throw_test(s, 1)
+	press(s, 0, Defs.B_KICK)
+	ok(s.players[0].state == St.NORMAL, "hammer blocks kick")
+	throw_test(s, 18)
+	press(s, 0, Defs.B_KICK)
+	ok(s.players[0].state == St.ATTACK, "gloves allow kick")
+	# rarity weights
+	var n := [0, 0, 0]
+	for i in 20000: n[Defs.item(s.roll_item()).rarity] += 1
+	ok(absf(n[0] / 200.0 - 60) < 2 and absf(n[1] / 200.0 - 30) < 2 and absf(n[2] / 200.0 - 10) < 1.5, "60/30/10: %s" % [n])
+	# projectile limit
+	s = duel()
+	for i in 60: s._shoot(s.players[0], Defs.item(6), Vector3(1, 5, 0), 3.0)
+	ok(s.projs.size() <= b.max_projectiles, "projectile limit")
+
+func test_rules() -> void:
+	var b := Defs.bal
+	var s := duel()
+	ok(is_equal_approx(b.round_time, 180.0), "180 s rounds")
+	# exact respawn
+	s._hurt(s.players[1], 0, 200, Vector3.ZERO, 0, 0.0, 1)
+	ok(s.players[1].state == St.DEAD and s.scores[0] == 1, "one point per knockout")
+	var n := 0
+	while s.players[1].state == St.DEAD and n < 500: s.step(); n += 1
+	ok(n == 90, "respawn after exactly 3 s (%d ticks)" % n)
+	ok(s.players[1].hp == 100 and s.players[1].protect > 1.9, "full health and protection")
+	s._hurt(s.players[1], 0, 50, Vector3.ZERO, 0, 0.0, 1)
+	ok(s.players[1].hp == 100, "protected")
+	press(s, 1, Defs.B_PUNCH)
+	ok(s.players[1].protect <= 0.0, "attacking ends protection")
+	# environment
+	s = duel()
+	s._hurt(s.players[1], -1, 200, Vector3.ZERO, 0, 0.0, 50)
+	ok(s.scores[0] == 0 and s.scores[1] == 0, "hazard alone gives no point")
+	# full matches with ties and overtime
+	s = duel()
+	run(s, 180.2)
+	ok(s.phase == MatchSim.Phase.OVERTIME, "tie goes to overtime")
+	ok(is_equal_approx(b.overtime, 60.0) and s.pickup_cap() <= b.pickups_at_20_players, "overtime keeps the cap")
+	run(s, 60.2)
+	ok(s.phase == MatchSim.Phase.MATCH_END and s.winner == -1, "still tied is a draw")
+	s = duel({"best_of": 3})
+	for r in 2:
+		s._hurt(s.players[1], 0, 200, Vector3.ZERO, 0, 0.0, 1)
+		run(s, 181.0)
+		if r == 0:
+			ok(s.phase == MatchSim.Phase.ROUND_END and s.wins[0] == 1, "best of three goes on")
+			run(s, 9.5)
+			ok(s.phase == MatchSim.Phase.PLAY and s.scores[0] == 0, "round state resets")
+	ok(s.finished and s.winner == 0 and s.wins[0] == 2, "first to two")
+	s = duel({"ffa": true, "elimination": true}, 5)
+	for i in range(1, 5): s._hurt(s.players[i], 0, 200, Vector3.ZERO, 0, 0.0, 1); s.step()
+	ok(s.finished and s.winner == 0, "last one standing wins")
+	# team sizes
+	for k in range(1, 11):
+		var m := duel({}, k * 2)
+		ok(m.players.size() == k * 2, "%dv%d" % [k, k])
+	# spawns
+	s = duel({"arena": 2}, 20)
+	for i in 300:
+		var p := s.players[i % 20]
+		var c := s._spawn_position(p)
+		ok(not s.arena.is_danger(c) and not s.arena.solid(c + Vector3.UP), "safe spawn")
+	# reconnect data and size
+	var full := var_to_bytes(s.full_state()).size()
+	var size := s.shared_snapshot().size() + s.own_snapshot(0).size()
+	print("  20 players: snapshot %d bytes, full state %d bytes" % [size, full])
+	ok(size < 1200, "snapshot fits one packet")
+
+func soak(arena: int, secs: float) -> void:
+	var r := []
+	for i in 20: r.append({"name": "B%d" % i, "chr": i, "team": i % 2, "difficulty": i % 3})
+	var s := MatchSim.new({"arena": arena, "seed": 11, "best_of": 1, "ffa": arena % 2 == 1}, r)
+	var a := s.arena
+	var count := {}
+	var used := {}
+	var worst := 0
+	var total := 0
+	var ticks := roundi(secs / DT)
+	var big := 0
+	var top_pick := 0
+	var up_time := 0
+	var idle := PackedFloat32Array()
+	idle.resize(20)
+	var max_idle := 0.0
+	var last := []
+	for p in s.players: last.append(p.pos)
+	var ev_bytes := 0
+	for i in ticks:
+		var t0 := Time.get_ticks_usec()
+		s.step()
+		var us := Time.get_ticks_usec() - t0
+		worst = maxi(worst, us)
+		total += us
+		for e in s.events:
+			count[e[0]] = count.get(e[0], 0) + 1
+			if e[0] == MatchSim.Ev.HIT: used[e[4]] = used.get(e[4], 0) + 1
+			if e[0] == MatchSim.Ev.HIT and e[4] >= 50 and e[4] < 100: ok(e[3] <= 15, "hazard cap")
+		if not s.events.is_empty(): ev_bytes += var_to_bytes(s.events).size()
+		s.events.clear()
+		big = maxi(big, s.shared_snapshot().size() + 45)
+		top_pick = maxi(top_pick, s.pickups.size())
+		for p in s.players:
+			if p.state == St.DEAD: last[p.slot] = p.pos; idle[p.slot] = 0.0; continue
+			if p.pos.y > 2.5: up_time += 1
+			if not (is_finite(p.pos.x) and p.pos.x >= 0 and p.pos.x <= 60 and p.pos.z >= 0 and p.pos.z <= 60 and p.pos.y > -1.0 and p.pos.y < 14.0): ok(false, "out of bounds %s" % p.pos)
+			if p.state != St.HELD and a.ground(p.pos.x, p.pos.z) > p.pos.y + 0.6: ok(false, "inside a block at %s" % p.pos)
+			ok(p.hp <= 100 and p.hp >= 0, "hp range")
+			if s.in_play():
+				if p.pos.distance_to(last[p.slot]) < 1.5: idle[p.slot] += DT
+				else: last[p.slot] = p.pos; idle[p.slot] = 0.0
+				if idle[p.slot] > max_idle: max_idle = idle[p.slot]
+		if s.finished: break
+	var names := {}
+	for e in count: names[MatchSim.Ev.keys()[e]] = count[e]
+	print("  %s: avg %.2f ms, worst %.2f ms, snapshot max %d B, events %.1f KB/s, pickups max %d, upstairs %.0f%%, longest camp %.1f s" % [a.title, total / 1000.0 / ticks, worst / 1000.0, big, ev_bytes / 1024.0 / secs, top_pick, 100.0 * up_time / ticks / 20, max_idle])
+	print("  events ", names)
+	print("  hits by source ", used)
+	ok(count.get(MatchSim.Ev.KO, 0) > 3, "bots knock each other out")
+	ok(up_time > 0, "bots use the second floor")
+	ok(max_idle < 20.0, "nobody stuck")
+	ok(big < 1200, "snapshot fits one packet")

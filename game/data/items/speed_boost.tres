@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_88spc"]
+
+[resource]
+script = ExtResource("1_88spc")
+id = 22
+title = "Speed Boost"
+hint = "Use: run faster"
+kind = 6
+knockback = 0.0
+effect = 9
+effect_time = 6.0
+radius = 0.4
+color = Color(0.2, 0.9, 1, 1)

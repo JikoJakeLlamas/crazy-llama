@@ -1,0 +1,191 @@
+class_name SimPlayer
+extends RefCounted
+## State of one participant plus the movement step. The client runs the same step() to
+## predict its own character.
+
+enum St { NORMAL, ATTACK, DODGE, STUN, FREEZE, SLIP, LAUNCH, GETUP, HELD, DEAD }
+const R := 0.38
+const H := 1.6
+const DT := 1.0 / 30.0
+
+var slot := 0
+var peer := 0          # 0 = bot
+var name := ""
+var chr := 0
+var team := 0
+var bot: BotBrain
+var connected := true
+# movement state, mirrored on the owning client
+var pos := Vector3.ZERO
+var vel := Vector3.ZERO
+var yaw := 0.0
+var on_floor := true
+var state := St.NORMAL
+var state_t := 0.0
+var speed_mul := 1.0
+var cd_dodge := 0.0
+var can_dodge := true
+var launch_left := 0.0
+var landed := false
+var poop_t := 0.0      # poop on the face: walks blind while this runs
+# server only
+var hp := 100
+var ack := 0
+var queue: Array = []
+var last_mv := Vector2.ZERO
+var starved := 0
+var atk := 0
+var atk_t := 0.0
+var atk_done := true
+var moves := {1: -1, 2: -1}      # the last punch and kick shown, so none comes twice in a row
+var cd := {"punch": 0.0, "kick": 0.0, "grab": 0.0, "item": 0.0}
+var item := 0
+var item_uses := 0
+var holding := -1
+var held_by := -1
+var hold_t := 0.0
+var grab_immune := 0.0
+var cc_immune := 0.0
+var protect := 0.0
+var speed_t := 0.0
+var shield_t := 0.0
+var shield_hp := 0
+var invincible_t := 0.0
+var slow_t := 0.0
+var dizzy_t := 0.0
+var combo := 0
+var combo_t := 0.0
+var last_hitter := -1
+var last_hit_t := -99.0
+var thrown_by := -1
+var fall_from := 0.0
+var hazard_cd := 0.0
+var respawn_tick := 0
+var out := false
+var kos := 0
+var deaths := 0
+var score := 0
+
+func reset_life() -> void:
+	vel = Vector3.ZERO
+	state = St.NORMAL
+	state_t = 0.0
+	hp = Defs.bal.max_hp
+	speed_mul = 1.0; launch_left = 0.0; on_floor = true; can_dodge = true
+	atk = 0; atk_t = 0.0; atk_done = true
+	item = 0; item_uses = 0; holding = -1; held_by = -1
+	grab_immune = 0.0; cc_immune = 0.0; protect = 0.0
+	speed_t = 0.0; shield_t = 0.0; shield_hp = 0; invincible_t = 0.0; slow_t = 0.0; poop_t = 0.0; dizzy_t = 0.0
+	combo = 0; last_hitter = -1; last_hit_t = -99.0; thrown_by = -1; hazard_cd = 0.0
+
+func forward() -> Vector3:
+	return Vector3(sin(yaw), 0, cos(yaw))
+
+func can_act() -> bool:
+	return state == St.NORMAL
+
+func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
+	var b := Defs.bal
+	landed = false
+	cd_dodge = maxf(0.0, cd_dodge - DT)
+	poop_t = maxf(0.0, poop_t - DT)
+	if state_t > 0.0:
+		state_t -= DT
+		if state_t <= 0.0:
+			state_t = 0.0
+			if state != St.LAUNCH and state != St.HELD and state != St.DEAD:
+				state = St.NORMAL
+	if state == St.HELD or state == St.DEAD: return
+	mv = mv.limit_length(1.0)
+	if poop_t > 0.0: mv = _blind(mv, t)
+	var flat := Vector2(vel.x, vel.z)
+	var s := a.surface_at(pos) if on_floor else 0
+	var control := state == St.NORMAL or state == St.ATTACK
+	if control:
+		if state == St.NORMAL and mv.length() > 0.1:
+			yaw = atan2(mv.x, mv.y)
+		if press & Defs.B_DODGE and state == St.NORMAL and cd_dodge <= 0.0 and can_dodge:
+			state = St.DODGE
+			state_t = b.dodge_time
+			cd_dodge = b.dodge_cooldown
+			var dd := mv.normalized() if mv.length() > 0.1 else Vector2(sin(yaw), cos(yaw))
+			flat = dd * b.dodge_speed
+		else:
+			var accel := b.air_accel
+			var sp := b.walk_speed * speed_mul * (0.45 if state == St.ATTACK else 1.0)
+			if s == Arena.Surf.QUICKSAND: sp *= b.slow_speed_mul
+			if on_floor:
+				if s == Arena.Surf.ICE: accel = b.ice_accel
+				else: accel = b.walk_accel if flat.length() <= sp + 0.01 else b.ground_accel
+			flat = flat.move_toward(mv * sp, accel * DT)
+		if press & Defs.B_JUMP and on_floor:
+			vel.y = b.jump_velocity
+			on_floor = false
+	elif state == St.LAUNCH:
+		launch_left -= flat.length() * DT
+		if launch_left <= 0.0: flat = Vector2.ZERO
+	elif state != St.DODGE and on_floor:
+		flat = flat.move_toward(Vector2.ZERO, (5.0 if state == St.SLIP or s == Arena.Surf.ICE else 22.0) * DT)
+	var push := flat
+	if on_floor:
+		if s == Arena.Surf.CONVEYOR: push += a.conveyor(pos)
+		for m in a.movers: push += m.carry(pos, t)
+	# horizontal, in short steps so fast launches cannot tunnel
+	var n := maxi(1, ceili(push.length() * DT / 0.3))
+	for i in n:
+		var dx := push.x * DT / n
+		var dz := push.y * DT / n
+		if dx != 0.0:
+			if _side_blocked(a, pos.x + dx + signf(dx) * R, pos.z, true): flat.x *= -0.4 if state == St.LAUNCH else 0.0; push.x = 0.0
+			else: pos.x += dx
+		if dz != 0.0:
+			if _side_blocked(a, pos.x, pos.z + dz + signf(dz) * R, false): flat.y *= -0.4 if state == St.LAUNCH else 0.0; push.y = 0.0
+			else: pos.z += dz
+	# ease out of walls after falling along a ledge
+	for k in 4:
+		var o: Vector2 = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)][k]
+		if a.blocked(pos.x + o.x * R * 0.95, pos.z + o.y * R * 0.95, pos.y, H) and not a.blocked(pos.x - o.x * (R + 0.1), pos.z - o.y * (R + 0.1), pos.y, H):
+			pos.x -= o.x * 0.1
+			pos.z -= o.y * 0.1
+	pos.x = clampf(pos.x, R, Arena.N - R)
+	pos.z = clampf(pos.z, R, Arena.N - R)
+	vel.x = flat.x
+	vel.z = flat.y
+	# vertical
+	vel.y -= b.gravity * DT
+	var f := a.floor_at(pos.x, pos.z, pos.y, t)
+	if on_floor and vel.y <= 0.0 and pos.y - f < 0.35:
+		pos.y = f
+		vel.y = 0.0
+		if a.surface_at(pos) == Arena.Surf.TRAMPOLINE and (state == St.NORMAL or state == St.ATTACK):
+			vel.y = b.trampoline_velocity
+			on_floor = false
+	else:
+		var ny := pos.y + vel.y * DT
+		if vel.y > 0.0 and ny + H > a.ceiling(pos.x, pos.z, pos.y):
+			ny = pos.y
+			vel.y = 0.0
+		if vel.y <= 0.0 and ny <= f:
+			pos.y = f
+			landed = not on_floor
+			on_floor = true
+			vel.y = 0.0
+			if a.surface_at(pos) == Arena.Surf.TRAMPOLINE and state != St.LAUNCH:
+				vel.y = b.trampoline_velocity
+				on_floor = false
+		else:
+			pos.y = ny
+			on_floor = false
+
+## Someone who cannot see staggers off course, and feels the way around even without being told to walk.
+## Only the match time and the slot decide how, so the client predicts exactly the same steps.
+func _blind(mv: Vector2, t: float) -> Vector2:
+	var w := t * 2.4 + slot * 1.7
+	var off := sin(w) * 0.95 + sin(w * 1.73 + 1.0) * 0.45
+	if mv.length() < 0.1: return Vector2.from_angle(slot * 2.4 + w * 0.45 + off) * 0.2
+	return mv.rotated(off) * (0.5 + 0.18 * sin(w * 2.9))
+
+func _side_blocked(a: Arena, x: float, z: float, along_x: bool) -> bool:
+	for o in [-0.26, 0.0, 0.26]:
+		if a.blocked(x + (0.0 if along_x else o), z + (o if along_x else 0.0), pos.y, H): return true
+	return false

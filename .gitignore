@@ -1,0 +1,11 @@
+tools/godot/
+game/.godot/
+game/android/
+build/
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+.playwright-mcp/
+backup/

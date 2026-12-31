@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_uosos"]
+
+[resource]
+script = ExtResource("1_uosos")
+id = 25
+title = "Invincibility"
+hint = "Use: brief immunity"
+kind = 6
+rarity = 2
+knockback = 0.0
+effect = 11
+effect_time = 4.0
+radius = 0.4
+color = Color(1, 0.8, 0.1, 1)

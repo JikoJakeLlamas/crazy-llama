@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_2pkyi"]
+
+[resource]
+script = ExtResource("1_2pkyi")
+id = 2
+title = "Rocket Launcher"
+hint = "Throw/Use fires. Two shots"
+kind = 1
+rarity = 2
+damage = 25
+knockback = 9.0
+effect = 7
+radius = 2.4
+uses = 2
+heavy = true
+bounce = 0.0
+color = Color(0.3, 0.55, 0.3, 1)

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_1srv3"]
+
+[resource]
+script = ExtResource("1_1srv3")
+id = 23
+title = "Shield"
+hint = "Use: soaks up 40 damage"
+kind = 6
+rarity = 1
+knockback = 0.0
+effect = 10
+effect_time = 8.0
+radius = 0.4
+amount = 40
+color = Color(0.3, 0.45, 1, 1)

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_mvvnf"]
+
+[resource]
+script = ExtResource("1_mvvnf")
+id = 20
+title = "Fake Item Box"
+hint = "Leave it for someone curious"
+kind = 5
+rarity = 1
+damage = 15
+knockback = 8.0
+effect = 7
+radius = 0.8
+bounce = 0.0
+color = Color(0.95, 0.7, 0.1, 1)

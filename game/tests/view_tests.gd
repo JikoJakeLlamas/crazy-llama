@@ -1,0 +1,445 @@
+extends Node
+## Headless checks of the client: strict personal hit audio, sound files, models and settings.
+const Ev_ := MatchSim.Ev
+var fails := 0
+func ok(c: bool, what: String) -> void:
+	if not c: fails += 1; print("  FAIL: ", what)
+
+func _ready() -> void:
+	Settings.load_all()
+	var roster := []
+	for i in 20: roster.append({"name": "P%d" % i, "chr": i, "team": i % 2, "peer": 1 if i == 0 else 0})
+	var sim := MatchSim.new({"arena": 0, "seed": 1}, roster)
+	var d := sim.full_state()
+	d.slot = 0
+	var g := GameView.new()
+	add_child(g)
+	g.start(d)
+	g._on_snapshot(sim.shared_snapshot(), sim.own_snapshot(0))
+	await get_tree().process_frame
+	var hear := func(e: Array) -> Dictionary:
+		Sfx.played.clear()
+		Sfx._last.clear()
+		g._on_events([e])
+		return Sfx.played.duplicate()
+	const Ev := MatchSim.Ev
+	for kind in [1, 2, 3, 101, 105, 118, 106, 104]:
+		ok(hear.call([Ev.HIT, 4, 5, 10, kind, Vector3(30, 0, 30)]).is_empty(), "other players' hit %d must be silent" % kind)
+		ok(not hear.call([Ev.HIT, 0, 5, 10, kind, Vector3(30, 0, 30)]).is_empty(), "my hit %d is audible" % kind)
+		ok(hear.call([Ev.HIT, 5, 0, 10, kind, Vector3(30, 0, 30)]).has("ouch"), "being hit by %d is audible" % kind)
+	for e in [[Ev.SWING, 5, 1, 0, 3], [Ev.SWING, 5, 2, 0, 6], [Ev.PICKUP, 5, 3, 999], [Ev.JUMP, 5], [Ev.KO, 5, 6, Vector3.ZERO], [Ev.GRAB, 5, 6], [Ev.LAND, 5, Vector3.ZERO], [Ev.HEAL, 5, 10], [Ev.THROW, 5, 6, -1, 9]]:
+		ok(hear.call(e).is_empty(), "%s of others is silent" % Ev.keys()[e[0]])
+	ok(hear.call([Ev.EXPLODE, 3, Vector3(30, 0, 30)]).has("boom"), "explosions are heard by everyone near")
+	var seen := {}
+	for t in range(1, 26):
+		ok(Sfx._stream(GameView.ITEM_SOUND[t]) != null, "sound for item %d" % t)
+		ok(not seen.has(GameView.ITEM_SOUND[t]), "unique sound for item %d" % t)
+		seen[GameView.ITEM_SOUND[t]] = true
+		ok(ItemModels.mesh(t).get_surface_count() == 1, "model %d" % t)
+	_voices(hear)
+	_health(g, sim)
+	for s in ["punch", "kick", "hit", "ouch", "swing", "grab", "pickup", "throw", "drop", "heal", "ko", "respawn", "slam", "steam", "sizzle", "icefall", "jump", "land", "cry", "laugh", "llama", "click", "back", "select", "confirm", "logo", "count", "tick", "go", "win", "lose", "music_menu", "music_battle"]:
+		ok(Sfx._stream(s) != null, "sound " + s)
+	_stick(g.pad)
+	_walk(sim.arena)
+	_avatars()
+	ok(Settings.emitters() >= 15 and g.fx.pool.size() == Settings.emitters(), "particle pool")
+	_results()
+	_face()
+	_moves(g)
+	_countdown(g)
+	await _effects(g, sim)
+	g.queue_free()
+	await _menus()
+	print("view: %s" % ("PASS" if fails == 0 else "%d FAILED" % fails))
+	get_tree().quit(1 if fails else 0)
+
+## Every choice of the customize screen changes the model, and no number can break it.
+func _avatars() -> void:
+	for g in 2:
+		var base := Avatar.with(Avatar.with(0, Avatar.GENDER, g), Avatar.HAIR, 3)
+		for slot in range(1, Avatar.COUNT.size()):
+			var seen := {}
+			for v in Avatar.COUNT[slot]:
+				var code := Avatar.with(base, slot, v)
+				ok(Avatar.pick(code, slot) == v and Avatar.clean(code) == code, "%s %d is stored" % [Avatar.SLOTS[slot], v])
+				ok(Avatar.NAMES[g][slot].size() == Avatar.COUNT[slot] and Avatar.label(code, slot) != "", "%s %d has a name" % [Avatar.SLOTS[slot], v])
+				var m := Avatar.mesh(code)
+				var sum := [m.surface_get_material(0).albedo_texture.resource_path]
+				var count := 0
+				for k in m.get_surface_count():
+					var a := m.surface_get_arrays(k)
+					sum.append(a[Mesh.ARRAY_VERTEX])
+					count += a[Mesh.ARRAY_VERTEX].size()
+				seen[hash(sum)] = true
+				ok(count < 6200, "light look %d has %d vertices" % [code, count])
+			ok(seen.size() == Avatar.COUNT[slot], "%s of %s: %d different of %d" % [Avatar.SLOTS[slot], ["men", "women"][g], seen.size(), Avatar.COUNT[slot]])
+	for n in [-1, 0, 7, 19, Avatar.MAX, 1 << 40, -99999]:
+		var c := Avatar.clean(n)
+		for slot in Avatar.COUNT.size(): ok(Avatar.pick(c, slot) < Avatar.COUNT[slot], "number %d becomes a valid look" % n)
+	for i in 300:
+		var c := Avatar.random()
+		ok(Avatar.clean(c) == c and Avatar.title(c) != "", "random look %d" % c)
+	# One rig can change from one body to the other.
+	var r := Rig.new()
+	add_child(r)
+	for g in [0, 1, 0]:
+		r.set_character(Avatar.with(Avatar.random(), Avatar.GENDER, g), g == 1)
+		r.animate(0.03)
+		ok(r.rest.size() == Rig.B.size() and r.skel.get_bone_global_rest(Rig.B.HEAD).origin.is_equal_approx(r.rest[Rig.B.HEAD]), "bones fit body %d" % g)
+	r.free()
+
+## The poop shows on the face while it lasts, in every state, and is gone afterwards.
+## Voices and blows come in many variants, never the same twice in a row, and only yours are heard.
+func _voices(hear: Callable) -> void:
+	for n in {"atk_punch": 9, "atk_kick": 8, "ouch": 7, "yell": 3, "effort": 3, "jump": 4, "laugh": 4, "cry": 4, "punch": 10, "kick": 10, "hit": 10, "smash": 8, "bonk": 8, "stone": 8, "crack": 8, "clunk": 8, "land": 8, "click": 3, "llama": 3, "swing": 5, "boom": 3}.keys():
+		var list := Sfx.variants(n)
+		ok(list.size() >= 3, "%s has %d variants" % [n, list.size()])
+		for w: AudioStreamWAV in list: ok(w.get_length() > 0.03 and w.get_length() < 3.0 and w.mix_rate == 32000, "%s has a proper length" % n)
+		var last: AudioStream = null
+		var used := {}
+		for i in 80:
+			var w := Sfx._stream(n)
+			ok(w != last, "%s repeats itself" % n)
+			last = w
+			used[w] = true
+		ok(used.size() == list.size(), "%s uses all its variants" % n)
+	var said := {}
+	for i in 40:
+		for kind in [1, 2, 3]:
+			for k in hear.call([Ev_.SWING, 0, kind, 0, 0]): said[k] = said.get(k, 0) + 1
+			ok(hear.call([Ev_.SWING, 5, kind, 0, 0]).is_empty(), "the shouts of others are silent")
+	ok(said.get("atk_punch", 0) > 3 and said.get("atk_kick", 0) > 6 and said.get("effort", 0) > 6, "shouts with the attacks: %s" % said)
+	ok(said.atk_punch < 26 and said.atk_kick < 33, "most blows go without a shout: %s" % said)
+	# Blows are quiet, and quieter still in the thick of a fight. No second "ouch" while the first is hardly over.
+	for n in ["punch", "kick", "hit", "smash", "bonk", "stone", "crack", "clunk", "rubber", "swing"]:
+		for w: AudioStreamWAV in Sfx.variants(n):
+			var top := 0
+			for k in w.data.size() / 2: top = maxi(top, absi(w.data.decode_s16(k * 2)))
+			ok(top < 0.42 * 32768, "%s peaks at %.2f" % [n, top / 32768.0])
+	Sfx._blow_at = -9999
+	var heat := []
+	for i in 6: Sfx.blow("punch"); heat.append(Sfx._heat)
+	ok(heat == [0, 1, 2, 3, 4, 4], "blows in a row climb and get softer: %s" % [heat])
+	Sfx._last.clear(); Sfx.played.clear(); Sfx._said = ""
+	for i in 5: Sfx.voice("ouch", 0)
+	ok(Sfx.played.get("ouch", 0) == 1, "one ouch at a time")
+	ok(hear.call([Ev_.KO, 0, 5, Vector3.ZERO]).has("yell") and hear.call([Ev_.KO, 5, 0, Vector3.ZERO]).has("laugh"), "a yell when knocked out, a laugh for a knock-out")
+	Sfx._last.clear(); Sfx._said = ""
+	Sfx.voice("atk_kick", Avatar.with(0, Avatar.GENDER, 0))
+	var boy := Sfx._mouth.pitch_scale
+	Sfx._last.clear()
+	Sfx.voice("atk_kick", Avatar.with(0, Avatar.GENDER, 1))
+	ok(boy < 1.06 and Sfx._mouth.pitch_scale > 1.1, "girls sound higher")
+
+## 3, 2, 1 in rising pitch before a round; ticks, then the same three beats at its end. The music loops without a gap.
+func _countdown(g: GameView) -> void:
+	var was := [g.phase, g.phase_t]
+	for k in [[MatchSim.Phase.COUNTDOWN, 3, "count"], [MatchSim.Phase.COUNTDOWN, 2, "count"], [MatchSim.Phase.COUNTDOWN, 1, "count"], [MatchSim.Phase.COUNTDOWN, 5, ""], [MatchSim.Phase.PLAY, 11, ""], [MatchSim.Phase.PLAY, 10, "tick"], [MatchSim.Phase.PLAY, 4, "tick"], [MatchSim.Phase.PLAY, 3, "count"], [MatchSim.Phase.PLAY, 0, ""], [MatchSim.Phase.ROUND_END, 2, ""]]:
+		Sfx.played.clear(); Sfx._last.clear()
+		g.phase = k[0]; g.phase_t = k[1]; g._beep = -1
+		g._beeps(); g._beeps()
+		ok(Sfx.played == ({k[2]: 1} if k[2] != "" else {}), "phase %d at %d s plays %s" % [k[0], k[1], Sfx.played])
+	g.phase = was[0]; g.phase_t = was[1]
+	for n in ["music_menu", "music_battle"]:
+		var w: AudioStreamWAV = Sfx._stream(n)
+		ok(w.loop_mode == AudioStreamWAV.LOOP_FORWARD and w.stereo and absf(w.loop_end / float(w.mix_rate) - w.get_length()) < 0.01, n + " loops as a whole")
+
+## Every menu on three shapes of screen: nothing sticks out, every button is big enough for a thumb, and the choices do what they say.
+func _menus() -> void:
+	Settings.frozen = true
+	var app := App.new()
+	add_child(app)
+	var press := func(what: String) -> void:
+		for b: Button in app.root.find_children("*", "Button", true, false):
+			if (b.text == what or b.name == what or (b.has_node("pair") and b.get_node("pair/words").text == what)) and not b.is_queued_for_deletion(): b.pressed.emit(); return
+		ok(false, "no button " + what)
+	var member := func(i: int) -> Dictionary: return {"peer": i, "name": "Long Name %02d" % i, "chr": Avatar.random(), "team": i % 2, "ready": i % 3 == 0}
+	var room := {"code": "ABCDE", "host": 1, "me": 1, "members": range(1, 21).map(member), "cfg": {"name": "Twenty-four letters here", "public": true, "ffa": false, "elimination": true, "bots": true, "best_of": 3, "arena": 4, "size_a": 10, "size_b": 10, "ffa_size": 20, "difficulty": 2}}
+	var screens := {"home": app.home, "how to": app.how_to, "settings": app.settings, "character": app.characters, "lan": app.lan_screen, "create": func(): app.lan = true; app.create_room(),
+		"create online": func(): app.lan = false; app._config_screen("ROOM SETTINGS", "SAVE", func(): pass), "lobby": func(): Net.room = room; app.lobby(), "lobby guest": func(): Net.room = room.merged({"me": 2}, true); app.lobby(), "lobby ffa": func(): room.cfg.ffa = true; Net.room = room; app.lobby()}
+	for h in [300, 520, 720, 1000, 1440, 2160]:
+		for wide in [0.6, 1.0, 1.34, 1.78, 2.4]:
+			var u := App.units(Vector2(h * wide, h))
+			ok(u.x >= 959 and u.y >= 559 and absf(float(u.x) / u.y - wide) < 0.01, "a window %d x %d is %s units" % [h * wide, h, u])
+	ok(App.units(Vector2(1280, 720)) == Vector2i(1280, 720) and App.units(Vector2(2560, 1440)) == Vector2i(1280, 720), "twice the window, twice the game")
+	# computer, long phone, tablet, phones in a browser with and without its bars, small and large browser windows
+	for shape in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(1024, 768), Vector2i(844, 390), Vector2i(667, 331), Vector2i(740, 300), Vector2i(640, 480), Vector2i(2560, 1300), Vector2i(768, 730), Vector2i(960, 1000), Vector2i(500, 700), Vector2i(1920, 400)]:
+		get_tree().root.size = shape
+		for n in screens:
+			Net.room = {}
+			screens[n].call()
+			for k in 3: await get_tree().process_frame
+			var all := get_viewport().get_visible_rect()
+			if n == "home": print("menus on ", all.size)
+			ok(app.root.get_combined_minimum_size().x <= all.size.x and app.root.get_combined_minimum_size().y <= all.size.y, "%s needs %s of %s" % [n, app.root.get_combined_minimum_size(), all.size])
+			for b: Button in app.root.find_children("*", "Button", true, false):
+				if not b.is_visible_in_tree(): continue
+				var r := b.get_global_rect()
+				ok(r.size.x >= 44.0 and r.size.y >= 44.0, "%s: button %s is %s" % [n, b.name, r.size])
+				var p: Node = b
+				while p and not p is ScrollContainer: p = p.get_parent()
+				if not p: ok(all.grow(1.0).encloses(r) or b.get_parent() == null, "%s: button %s at %s leaves the screen" % [n, b.name, r])
+	Net.room = {}
+	app.lan = false
+	app._config_screen("X", "SAVE", func(): pass)
+	for t in [["Royal Rumble", "ffa", true], ["Teams", "ffa", false], ["3v3", "size_a", 3], ["Best of 5", "best_of", 5], ["Out for good", "elimination", true], ["Hard", "difficulty", 2], ["Off", "bots", false], ["Easy", "bots", true], ["Arena3", "arena", 3], ["With the code", "public", false], ["Everyone", "public", true]]:
+		press.call(t[0])
+		ok(app.cfg[t[1]] == t[2], "%s sets %s to %s" % [t[0], t[1], app.cfg[t[1]]])
+	app.characters()
+	press.call("Female")
+	var hair := Avatar.pick(Settings.data.avatar, Avatar.HAIR)
+	press.call("HairNext"); press.call("Skin2")
+	ok(Avatar.pick(Settings.data.avatar, Avatar.GENDER) == 1 and Avatar.pick(Settings.data.avatar, Avatar.HAIR) == (hair + 1) % 11 and Avatar.pick(Settings.data.avatar, Avatar.SKIN) == 2, "the customize buttons")
+	app.how_to()
+	press.call("Items")
+	ok(app.root.find_children("*", "Label", true, false).any(func(l): return l.text == "Frying Pan"), "all items are explained")
+	for n in Icons.SHAPES: ok(Icons.tex(n).get_width() == 96, "icon " + n)
+	app.queue_free()
+
+## The bar floats above the head, shows losses at once with a trail behind, and heals smoothly.
+func _health(g: GameView, sim: MatchSim) -> void:
+	var b := HealthBar.new()
+	b.update(1.0, 0.016)
+	ok(b.hp == 1.0 and b.hit == 0.0, "a full bar is quiet")
+	b.update(0.6, 0.016)
+	ok(b.hp == 0.6 and b.trail == 1.0 and b.hit > 0.9, "a hit shows at once and leaves a trail")
+	for i in 120: b.update(0.6, 0.016)
+	ok(is_equal_approx(b.trail, 0.6) and b.hit == 0.0, "the trail catches up")
+	b.update(0.9, 0.016)
+	ok(b.hp < 0.7 and b.heal > 0.9, "healing fills up smoothly")
+	for i in 120: b.update(0.9, 0.016)
+	ok(is_equal_approx(b.hp, 0.9) and b.heal == 0.0, "healed")
+	ok(b.colour(true, Color.BLUE) == HealthBar.OK and b.colour(false, Color.BLUE) == Color.BLUE, "green for you, team colour for the others")
+	b.reset(0.2)
+	ok(b.colour(true, Color.BLUE) == HealthBar.LOW and b.hit == 0.0, "red when nearly empty")
+	ok(HealthBar.texture().get_size() == Vector2(256, 256), "the picture of the bar")
+	ok(g.hud.bars.size() == g.info.size(), "a bar for everyone")
+	var s := g.latest()
+	for chr in 24:
+		var look := Avatar.random()
+		ok(g.hud._bar_height(5, s) > Avatar.mesh(look).get_aabb().end.y + 0.25, "the bar is above the hair")
+	s.item[5] = 10
+	ok(g.hud._bar_height(5, s) > 1.5 + Defs.item(10).radius * 2.0, "above what is carried")
+	s.item[5] = 0
+	s.hold[5] = 6
+	ok(g.hud._bar_height(5, s) > 1.25 + g.hud._bar_height(6, s) + 0.4, "above the bar of who is carried")
+	s.hold[5] = -1
+
+## Every effect of the VFX pack belongs to something that happens in the game, and far ones are skipped.
+func _effects(g: GameView, sim: MatchSim) -> void:
+	const E := ItemDef.Effect
+	g._on_events([[Ev_.PHASE, MatchSim.Phase.PLAY, 60.0, 1, -1, g.wins, g.scores]])
+	for i in g.shown.size(): g.shown[i] = g._cam_at + Vector3(i * 0.2, 0, 0)
+	var at := g._cam_at
+	var cases := {"punch_hit": [Ev_.HIT, 4, 5, 10, 1, at], "kick_hit": [Ev_.HIT, 4, 5, 15, 2, at], "hammer_hit": [Ev_.HIT, 4, 5, 25, 101, at], "fire": [Ev_.HIT, -1, 5, 15, 50, at],
+		"tnt_explosion": [Ev_.EXPLODE, 3, at], "electric_shock": [Ev_.EXPLODE, 12, at], "ice": [Ev_.EXPLODE, 11, at], "healing": [Ev_.HEAL, 5, 10], "respawn": [Ev_.RESPAWN, 5, at],
+		"pickup": [Ev_.PICKUP, 5, 6, 999], "grab_lift": [Ev_.GRAB, 5, 6], "throw_arc": [Ev_.THROW, 5, 6, -1, 9], "dust_knockback": [Ev_.LAND, 5, at],
+		"poop_splash": [Ev_.STATUS, 5, E.POOP], "sticky_slime": [Ev_.STATUS, 5, E.SLOW]}
+	for id in cases:
+		g.fx.pack.clear_all()
+		g.fx.seen.clear()
+		g._on_events([cases[id]])
+		ok(g.fx.seen.has(id) and g.fx.pack.active.size() > 0, "%s is shown, got %s" % [id, g.fx.seen])
+		for p in g.fx.pack.active: ok(p.origin.is_finite() and p.origin.distance_to(at) < 6.0, "%s is in place" % id)
+	for i in 30: g._on_events([[Ev_.EXPLODE, 3, at]])
+	ok(g.fx.pack.active.size() <= g.fx.pack.max_particles, "parts are limited")
+	g.fx.pack.clear_all()
+	g.fx.seen.clear()
+	for e in [[Ev_.EXPLODE, 3, at + Vector3(30, 0, 0)], [Ev_.EXPLODE, 11, at + Vector3(0, 0, 30)], [Ev_.RESPAWN, 5, at + Vector3(30, 0, 0)]]: g._on_events([e])
+	ok(g.fx.seen.is_empty() and g.fx.pack.active.is_empty(), "far effects are skipped")
+	# stars circle a dazed head, the rocket smokes
+	g.fx.pack.start_status(g.rigs[5], "stun", 0.25, 0.5)
+	g.fx.pack.start_status(g.rigs[5], "stun", 0.25, 0.5)
+	ok(g.fx.pack.statuses.size() == 1, "one ring of stars for each head")
+	g.fx.pack.advance(0.1)
+	ok(g.fx.pack.active.size() > 0, "stun stars")
+	var a := GameView.Snap.new()
+	var b := GameView.Snap.new()
+	a.projs[7] = [2, at + Vector3.UP, false]
+	b.projs[7] = [2, at + Vector3(1, 1, 0), false]
+	g.clock = 50.0
+	g._projectiles(a, b, 0.0)
+	g.clock = 50.3
+	g._projectiles(a, b, 1.0)
+	ok(g.fx.seen.has("rocket_trail"), "rocket trail")
+	b.projs = {8: [13, at, true]}
+	g._projectiles(b, b, 1.0); g._projectiles(b, b, 1.0)
+	ok(g.fx.seen.get("sticky_slime") == 1, "slime splashes once when it lands")
+	g._on_events([[Ev_.PHASE, MatchSim.Phase.COUNTDOWN, 3.0, 2, -1, g.wins, g.scores]])
+	ok(g.fx.pack.active.is_empty() and g.fx.pack.statuses.is_empty(), "a new round starts clean")
+	var st := Stage.new()
+	add_child(st)
+	st.results({"winner": 0, "info": g.info, "me": 0, "ffa": false})
+	for i in 40: st._next = 0.0; st._process(0.02)
+	ok(st.fx.seen.has("victory"), "confetti for the winners")
+	st.free()
+	await get_tree().process_frame
+
+## Every punch and kick reaches forward when it lands, looks different from the others and ends back at rest.
+func _moves(g: GameView) -> void:
+	g._on_events([[MatchSim.Ev.SWING, 5, 2, 0, 6]])
+	ok(g.rigs[5].atk == 2 and g.rigs[5].move == 6, "the look comes from the match")
+	for kind in [1, 2]:
+		var poses := []
+		for m in Defs.MOVES[kind]:
+			var r := Rig.new()
+			add_child(r)
+			r.set_character(0)
+			r._idle_at = 1e9
+			r.state = SimPlayer.St.ATTACK
+			for i in 30: r.animate(1.0 / 60)
+			var before := r._cur.duplicate()
+			r.attack(kind, m)
+			var reach := 0.0
+			var pose := []
+			var land := 0.13 if kind == 1 else 0.24
+			while r.atk_t < land:
+				r.animate(1.0 / 60)
+				if r.atk_t < land - 0.06: continue
+				for b in ([Rig.B.FORE_L, Rig.B.FORE_R] if kind == 1 else [Rig.B.SHIN_L, Rig.B.SHIN_R]):
+					# The hand, foot or (flying) knee, seen from between the feet.
+					var end: Vector3 = r.skel.transform * r.skel.get_bone_global_pose(b) * Vector3(0, 0.0 if kind == 2 and m == 7 else -0.3, 0)
+					reach = maxf(reach, end.z)
+			pose = r._cur.duplicate()
+			pose.append(r._tilt); pose.append(Vector3(0, r._lift, 0))
+			ok(reach > 0.3, "attack %d look %d reaches %.2f m" % [kind, m, reach])
+			for o in poses.size():
+				var far := 0.0
+				for b in pose.size(): far += pose[b].distance_to(poses[o][b])
+				ok(far > 0.8, "attack %d looks %d and %d are alike" % [kind, o, m])
+			poses.append(pose)
+			for i in 60: r.animate(1.0 / 60)
+			var off := 0.0
+			for b in before.size(): off = maxf(off, before[b].distance_to(r._cur[b]))
+			ok(off < 0.15 and r.skel.position.length() < 0.1 and r._tilt == Vector3.ZERO, "attack %d look %d ends at rest, off by %.2f" % [kind, m, off])
+			r.free()
+
+func _face() -> void:
+	var r := Rig.new()
+	r.set_character(Avatar.random())
+	add_child(r)
+	r.animate(0.03)
+	ok(r.muck == null, "clean face")
+	r.poop = true
+	for st in SimPlayer.St.values():
+		r.state = st
+		for i in 20: r.animate(0.03)
+		ok(r.muck.visible and r.muck.position.is_finite(), "poop on the face in state %d" % st)
+	r.poop = false
+	for i in 20: r.animate(0.03)
+	ok(not r.muck.visible, "poop falls off")
+	r.free()
+
+## Everyone on the results screen has a name, whoever won.
+func _results() -> void:
+	for n in [2, 6, 20]:
+		for ffa in [false, true]:
+			for winner in [-1, 0, 1]:
+				var info := []
+				for i in n: info.append({"name": "P%d" % i, "chr": i, "team": i if ffa else i % 2})
+				var st := Stage.new()
+				add_child(st)
+				st.results({"winner": winner, "info": info, "ffa": ffa, "me": 0})
+				st._process(0.03)
+				var names := {}
+				for g in st.tags: names[g[0].text] = true
+				ok(names.size() == n and st.tags.size() == n, "%d names on the results screen, winner %d" % [n, winner])
+				st.free()
+
+func _stick(p: TouchPad) -> void:
+	var w := p.size.x
+	var h := p.size.y
+	var u := minf(h / 720.0, w / 1000.0)
+	var finger := func(at: Vector2, down: bool, id := 0) -> void:
+		var e := InputEventScreenTouch.new()
+		e.index = id; e.position = at; e.pressed = down
+		p._input(e)
+	var drag := func(at: Vector2, id := 0) -> void:
+		var e := InputEventScreenDrag.new()
+		e.index = id; e.position = at
+		p._input(e)
+	ok(w > 100.0, "the pad fills the screen")
+	finger.call(Vector2(w * 0.51, h * 0.5), true)
+	ok(p._stick < 0, "no joystick on the right half")
+	for x in [0.02, 0.25, 0.49]:
+		var at := Vector2(w * x, h * 0.6)
+		finger.call(at, true)
+		ok(p._stick == 0 and p._origin == at and p.move_vector() == Vector2.ZERO, "joystick under the finger at %.2f" % x)
+		drag.call(at + Vector2(0, -8) * u)
+		ok(p.move_vector() == Vector2.ZERO, "a tiny move does nothing")
+		drag.call(at + Vector2(0, -20) * u)
+		ok(p.move_vector().y < -0.45 and p.move_vector().y > -0.7, "a small push walks")
+		drag.call(at + Vector2(0, -74) * u)
+		ok(p.move_vector().is_equal_approx(Vector2(0, -1)), "a full push runs")
+		drag.call(at + Vector2(w * 0.4, 0))
+		ok(p.move_vector().is_equal_approx(Vector2(1, 0)) and p._origin.x <= w * 0.5, "it follows a far finger, but stays on the left half")
+		finger.call(Vector2(w * 0.8, h * 0.3), true, 1)
+		finger.call(Vector2(w * 0.8, h * 0.3), false, 1)
+		ok(p._stick == 0, "another finger does not let go of it")
+		finger.call(at, false)
+		ok(p._stick < 0 and p.move_vector() == Vector2.ZERO, "letting go stops")
+	var m := InputEventMouseButton.new()
+	m.button_index = MOUSE_BUTTON_LEFT; m.pressed = true; m.position = Vector2(w * 0.2, h * 0.6); m.device = InputEvent.DEVICE_ID_EMULATION
+	p._unhandled_input(m)
+	ok(p._stick < 0, "made-up mouse events are ignored")
+	m.device = 0
+	p._unhandled_input(m)
+	ok(p._stick == TouchPad.MOUSE, "the mouse leads the joystick")
+	p.hide()
+	m.pressed = false
+	p._input(m)
+	p.show()
+	ok(p._stick < 0, "letting go counts while a menu covers the game")
+	# Zooming: two fingers, the two buttons, the wheel. Never while steering, never out of bounds.
+	Settings.frozen = true
+	Settings.data.zoom = 1.0
+	var a := Vector2(w * 0.4, h * 0.5)
+	var b := Vector2(w * 0.6, h * 0.5)
+	finger.call(a, true, 0); finger.call(b, true, 1)
+	ok(p._stick < 0 and p._apart > 0.0, "two free fingers start zooming")
+	drag.call(b + Vector2(w * 0.05, 0), 1)
+	ok(is_equal_approx(Settings.data.zoom, 0.8), "fingers a quarter farther apart: zoom %.3f" % Settings.data.zoom)
+	drag.call(a + Vector2(w * 0.1, 0), 0)
+	ok(Settings.data.zoom > 1.0, "fingers together: farther away")
+	finger.call(b, false, 1); finger.call(a, false, 0)
+	ok(p._apart == 0.0 and p._free.is_empty(), "zooming ends")
+	Settings.data.zoom = 1.0
+	finger.call(a, true, 0); drag.call(a + Vector2(-70, 0) * u, 0); finger.call(b, true, 1); drag.call(b + Vector2(90, 0), 1)
+	ok(Settings.data.zoom == 1.0 and p._stick == 0, "a second finger does not zoom while running")
+	finger.call(a, false, 0); finger.call(b, false, 1)
+	p._refresh()
+	# Every button answers in its middle and at its edge, has a picture, lies on the right half and keeps clear of the others.
+	ok(p._buttons.size() >= 3, "%d buttons" % p._buttons.size())
+	for i in p._buttons.size():
+		var q: Array = p._buttons[i]
+		for way in [Vector2.ZERO, Vector2(0.95, 0), Vector2(0, -0.95), Vector2(-0.95, 0)]:
+			p.take_press()
+			finger.call(q[2] + way * q[3], true, 0); finger.call(q[2] + way * q[3], false, 0)
+			ok(p.take_press() == q[1], "button %s answers" % q[0])
+		ok(Icons.SHAPES.has(q[5]) and q[2].x - q[3] > w * 0.5 and q[2].x + q[3] < w and q[2].y + q[3] < h, "button %s has its place" % q[0])
+		for k in i: ok(q[2].distance_to(p._buttons[k][2]) > q[3] + p._buttons[k][3], "%s and %s do not touch" % [q[0], p._buttons[k][0]])
+	for n in ["punch", "kick", "grab", "dodge", "jump", "throw", "drop", "smash", "use", "fire", "heal"]: ok(not Icons.tex(n).get_image().is_invisible(), "picture " + n)
+	for z in p._zooms:
+		Settings.data.zoom = 1.0
+		finger.call(z[2], true, 0); finger.call(z[2], false, 0)
+		ok(Settings.data.zoom > 1.0 if z[0] == "minus" else Settings.data.zoom < 1.0, "button " + z[0])
+	m.pressed = true
+	for k in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		m.button_index = k
+		for i in 40: p._unhandled_input(m)
+		ok(Settings.data.zoom == (GameView.ZOOM_MIN if k == MOUSE_BUTTON_WHEEL_UP else GameView.ZOOM_MAX), "the wheel stops at the limit, %.2f" % Settings.data.zoom)
+	Settings.data.zoom = 1.0
+
+## Starts and stops at once, as in Llama Town.
+func _walk(a: Arena) -> void:
+	var q := SimPlayer.new()
+	for x in range(2, 58):
+		q.pos = Vector3(x + 0.5, 0, 30.5)
+		q.pos.y = a.floor_at(q.pos.x, q.pos.z, 1.0, 0.0)
+		if a.surface_at(q.pos) == 0 and not a.blocked(q.pos.x + 1.0, q.pos.z, q.pos.y, 1.5): break
+	q.on_floor = true
+	q.step(Vector2(0.5, 0), 0, a, 0.0)
+	ok(is_equal_approx(q.vel.x, Defs.bal.walk_speed * 0.5), "half a push is half the speed, at once (%.2f)" % q.vel.x)
+	q.step(Vector2.ZERO, 0, a, 0.0)
+	ok(is_zero_approx(q.vel.x), "stops at once (%.2f)" % q.vel.x)

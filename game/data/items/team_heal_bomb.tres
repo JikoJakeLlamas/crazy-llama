@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ItemDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/item_def.gd" id="1_hjbc2"]
+
+[resource]
+script = ExtResource("1_hjbc2")
+id = 24
+title = "Team Healing Bomb"
+hint = "+15 HP to you and nearby teammates"
+kind = 7
+rarity = 1
+knockback = 0.0
+effect = 8
+radius = 3.5
+amount = 15
+bounce = 0.2
+color = Color(0.4, 1, 0.6, 1)
