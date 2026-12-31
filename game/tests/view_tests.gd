@@ -35,7 +35,14 @@ func _ready() -> void:
 		ok(Sfx._stream(GameView.ITEM_SOUND[t]) != null, "sound for item %d" % t)
 		ok(not seen.has(GameView.ITEM_SOUND[t]), "unique sound for item %d" % t)
 		seen[GameView.ITEM_SOUND[t]] = true
-		ok(ItemModels.mesh(t).get_surface_count() == 1, "model %d" % t)
+		var m := ItemModels.mesh(t)
+		ok(m.get_surface_count() == 1 and m.surface_get_material(0) == ItemModels.material(), "model %d" % t)
+		var box := m.get_aabb()
+		ok(box.get_longest_axis_size() > 0.6 and box.get_longest_axis_size() < (1.8 if t == 10 else 1.45), "size of model %d: %s" % [t, box.size])
+		if t in [3, 4, 9, 10, 11, 12, 13, 15, 16, 17, 19, 21, 22, 24]: ok(box.size.z > box.size.x * 0.7, "model %d is round, not flat: %s" % [t, box.size])
+	ok(ItemModels.material().albedo_texture != null, "texture of the models")
+	ok(ItemModels.flying(2) != ItemModels.mesh(2) and ItemModels.flying(3) == ItemModels.mesh(3), "the launcher fires a rocket")
+	ok(ItemModels.puddle().get_aabb().size.y < 0.3, "slime on the floor is flat")
 	_voices(hear)
 	_health(g, sim)
 	for s in ["punch", "kick", "hit", "ouch", "swing", "grab", "pickup", "throw", "drop", "heal", "ko", "respawn", "slam", "steam", "sizzle", "icefall", "jump", "land", "cry", "laugh", "llama", "click", "back", "select", "confirm", "logo", "count", "tick", "go", "win", "lose", "music_menu", "music_battle"]:

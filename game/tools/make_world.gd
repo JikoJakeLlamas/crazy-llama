@@ -1,11 +1,11 @@
 extends SceneTree
-## Step 2 of 2: turns the raw files from world_from_blend.py into res://arenas/*.res and res://items/*.res.
+## Step 2 of 2: turns the raw files from world_from_blend.py into res://arenas/*.res.
+## The items of that file are no longer used, they come from make_items.gd.
 ## godot --headless --path game -s res://tools/make_world.gd -- RAW_FOLDER
-const MELEE := [1, 5, 18]
 
 func _init() -> void:
 	var dir: String = OS.get_cmdline_user_args()[0]
-	for d in ["res://arenas", "res://items"]: DirAccess.make_dir_recursive_absolute(d)
+	DirAccess.make_dir_recursive_absolute("res://arenas")
 	for name in DirAccess.get_files_at(dir):
 		if not name.ends_with(".raw"): continue
 		var id := name.get_basename()
@@ -24,19 +24,7 @@ func _init() -> void:
 			n.append(Vector3(d[o + 3], d[o + 4], d[o + 5]))
 			c.append(Color(d[o + 6], d[o + 7], d[o + 8], d[o + 9] / 8.0))     # alpha tells the shader what it is
 			box = box.expand(v[i])
-		if id.begins_with("i"):
-			var t := int(id.substr(1))
-			var x := Transform3D(Basis.IDENTITY, -box.get_center())
-			match t:
-				1: x = Transform3D(Basis.IDENTITY, Vector3(0, -0.3, 0))                       # held by the lower part of the handle
-				5: x = Transform3D(Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -PI / 2), Vector3(0, 0.72, -0.1))       # pan up, handle in the hand
-				18: x = Transform3D(Basis.IDENTITY, Vector3(0, -0.05, 0))
-				10: x = Transform3D(Basis.from_scale(Vector3.ONE * 1.5), -box.get_center() * 1.5)
-			for i in nv:
-				v[i] = x * v[i]
-				n[i] = (x.basis * n[i]).normalized()
-				c[i].a = 1.0
-			_save("res://items/%02d.res" % t, v, n, c, idx)
+		if id.begins_with("i"): continue
 		elif "_part_" in id: _save("res://arenas/%s.res" % id, v, n, c, idx)
 		else:
 			# Four quarters, so that what is far behind the camera is not drawn.

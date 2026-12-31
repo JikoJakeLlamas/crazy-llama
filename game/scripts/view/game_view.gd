@@ -339,7 +339,7 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 		var n: MeshInstance3D = projs.get(id)
 		if not n:
 			n = MeshInstance3D.new()
-			n.mesh = ItemModels.mesh(d[0])
+			n.mesh = ItemModels.flying(d[0])
 			add_child(n)
 			projs[id] = n
 			n.position = d[1]
@@ -352,9 +352,10 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 		if d[2]:
 			if d[0] == 13 and not n.has_meta("down"):
 				n.set_meta("down", true)
+				n.mesh = ItemModels.puddle()
 				_show("sticky_slime", n.position - Vector3(0, 0.1, 0))
 			n.rotation = Vector3.ZERO
-			n.scale = Vector3(1.9, 0.4, 1.9) if d[0] == 13 else Vector3.ONE * (1.0 if d[0] == 14 else 1.0)
+			n.scale = Vector3(1.9, 1.0, 1.9) if d[0] == 13 else Vector3.ONE
 			if d[0] == 20: n.position.y = p.y + 0.55 + sin(clock * 3.0) * 0.08; n.rotation.y = clock * 1.6
 		elif d[0] == 2:
 			if mv.length() > 0.01:
@@ -362,6 +363,9 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 				if puff: _show("rocket_trail", n.position - mv.normalized() * 0.5, mv.normalized())
 		elif mv.length() > 0.001:
 			var ax := Vector3(mv.z, 0, -mv.x)
+			if d[0] == 8 and not n.has_meta("rolls"):
+				n.set_meta("rolls", true)
+				n.rotation.y = atan2(mv.x, mv.z) + PI / 2          # a tire rolls on its tread
 			if ax.length() > 0.001: n.rotate(ax.normalized(), mv.length() * (2.2 if def.kind == ItemDef.Kind.ROLLER else 5.0))
 
 ## Closer (below 1) or farther. The player's choice is remembered.
