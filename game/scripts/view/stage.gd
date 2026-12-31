@@ -32,7 +32,11 @@ func _base(sky: Color) -> void:
 	sun.light_energy = 0.85
 	sun.shadow_enabled = Settings.data.quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 25.0
+	# Spread over 25 m the shadow map has only a few dots for a face, which looks like torn skin.
+	sun.directional_shadow_max_distance = 9.0
+	sun.shadow_normal_bias = 2.0
+	sun.shadow_blur = 1.6
+	sun.shadow_opacity = 0.6
 	add_child(sun)
 	add_child(fx)
 	fx.setup(12)

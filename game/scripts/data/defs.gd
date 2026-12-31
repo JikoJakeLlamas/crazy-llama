@@ -2,7 +2,7 @@ class_name Defs
 extends RefCounted
 ## Read-only access to the shared balance and item resources.
 
-const VERSION := 3
+const VERSION := 4
 const ITEM_COUNT := 25
 const ITEM_FILES := ["hammer", "rocket_launcher", "tnt", "bowling_ball", "frying_pan", "rock", "wooden_crate",
 	"tire", "barrel", "giant_ball", "freeze_bomb", "stun_bomb", "sticky_slime", "banana_peel", "tornado_bomb",
@@ -21,6 +21,7 @@ const B_THROW := 8
 const B_DROP := 16
 const B_JUMP := 32
 const B_DODGE := 64
+const B_RUN := 128       # held down, unlike the others
 
 # How many different looks a punch (attack 1) and a kick (attack 2) have. Only the looks differ, see Rig._punch and Rig._kick.
 const MOVES := {1: 8, 2: 8}

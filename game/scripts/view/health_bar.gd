@@ -15,6 +15,8 @@ const STAR := Rect2(228, 112, 28, 28)
 const INSET := 6.0        # from the edge of the frame to the health inside, in picture pixels
 const OK := Color(0.36, 0.93, 0.34)
 const LOW := Color(1.0, 0.27, 0.22)
+const ENERGY := Color(0.25, 0.82, 1.0)
+const TIRED := Color(1.0, 0.5, 0.2)
 
 static var _tex: ImageTexture
 var hp := 1.0           # shown health, 0..1
@@ -73,6 +75,22 @@ func draw(c: CanvasItem, mid: Vector2, w: float, mine: bool, team: Color, flags:
 		if flags & f[0]:
 			_put(c, tex, f[1], mid + Vector2(x, 0) * k, k * f[2], f[3])
 			x += 32.0
+
+## The energy of the player below the health: `warn` (1 to 0) shakes it. The mark is what lifting someone takes.
+static func draw_energy(c: CanvasItem, mid: Vector2, w: float, now: float, tired: bool, need: float, warn: float) -> void:
+	var h := w * 0.105
+	mid.x += sin(warn * 40.0) * warn * w * 0.05
+	var tint := TIRED.lerp(Color.WHITE, 0.35 + 0.35 * sin(Time.get_ticks_msec() * 0.012)) if tired or warn > 0.0 else ENERGY
+	var whole := Rect2(mid - Vector2(w, h) / 2, Vector2(w, h))
+	var edge := w * 0.022
+	c.draw_style_box(Ui.box(Color(0.09, 0.07, 0.16), ceili(h)), whole.grow(edge))
+	var full := Rect2(whole.position, Vector2(w * now, h))
+	if full.size.x > 1.0:
+		c.draw_style_box(Ui.box(tint, ceili(h)), full)
+		c.draw_style_box(Ui.box(Color(1, 1, 1, 0.4), ceili(h)), Rect2(full.position + Vector2(edge, h * 0.14), Vector2(maxf(0.0, full.size.x - edge * 2), h * 0.3)))
+	var x := whole.position.x + w * need
+	c.draw_line(Vector2(x, whole.position.y), Vector2(x, whole.end.y), Color(0.05, 0.03, 0.1, 0.8), maxf(1.0, edge))
+	c.draw_texture_rect_region(texture(), Rect2(Vector2(whole.position.x - h * 1.1, mid.y - h * 1.1), Vector2.ONE * h * 2.2), BOLT, tint.lightened(0.3))
 
 func _put(c: CanvasItem, tex: Texture2D, r: Rect2, mid: Vector2, k: float, col: Color) -> void:
 	c.draw_texture_rect_region(tex, Rect2(mid - r.size * k / 2, r.size * k), r, col)

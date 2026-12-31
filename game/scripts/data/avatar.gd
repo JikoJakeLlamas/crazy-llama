@@ -89,6 +89,7 @@ static func mesh(code: int, fine := false) -> ArrayMesh:
 
 static func _surface(m: ArrayMesh, p: AvatarPart, code: int, mat: Material) -> void:
 	var v := p.vertices.duplicate()
+	var normals := p.normals.duplicate()
 	for slot in SHAPE:
 		var n := pick(code, slot)
 		if n == 0: continue
@@ -96,11 +97,15 @@ static func _surface(m: ArrayMesh, p: AvatarPart, code: int, mat: Material) -> v
 		if not p.shape_index.has(k): continue
 		var at: PackedInt32Array = p.shape_index[k]
 		var by: PackedVector3Array = p.shape_move[k]
-		for i in at.size(): v[at[i]] += by[i]
+		var turn: PackedVector3Array = p.shape_turn[k]
+		for i in at.size():
+			v[at[i]] += by[i]
+			normals[at[i]] += turn[i]
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = v
-	a[Mesh.ARRAY_NORMAL] = p.normals
+	for i in normals.size(): normals[i] = normals[i].normalized()
+	a[Mesh.ARRAY_NORMAL] = normals
 	a[Mesh.ARRAY_TEX_UV] = p.uvs
 	a[Mesh.ARRAY_BONES] = p.bones
 	a[Mesh.ARRAY_WEIGHTS] = p.weights

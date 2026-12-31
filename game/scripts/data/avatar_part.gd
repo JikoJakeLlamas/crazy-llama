@@ -11,4 +11,5 @@ extends Resource
 @export var lods := {}                       # screen error -> indices
 @export var shape_index := {}                # "Eyes_03" -> vertex numbers
 @export var shape_move := {}                 # "Eyes_03" -> how far each of them moves
+@export var shape_turn := {}                 # "Eyes_03" -> how their normals change
 @export var rest: PackedVector3Array         # bodies only: where the 16 bones of Rig.B stand

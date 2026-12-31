@@ -23,7 +23,7 @@ After cloning the repository, once:
 
 Builds (`build/`), Godot and signing keys are never committed, see `.gitignore`.
 
-Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, Shift dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push walks, a full push runs. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
+Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, Shift dodge, hold Shift to run. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
 
 Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, roundhouse, drop kick and so on). The host picks one at random, never the same twice in a row; damage, timing and reach do not change. The poses are in `rig.gd` (`_punch`, `_kick`), the number of looks in `defs.gd` (`MOVES`). See them all with `./shots.sh <folder> moves`.
 
@@ -72,6 +72,8 @@ The Blender files are only read, never saved. The converter needs the same objec
 2. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_avatars.gd -- C:/some/empty/folder`
 3. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game --import`
 
+The eyebrows and noses in the files hardly differ from each other, so the converter cuts them out and builds its own: change their shapes in `BROWS` and `NOSES` at the top of `avatars_from_blend.py`.
+
 With the Microsoft Store version of Blender, use `blender-launcher.exe`; messages go to `m_log.txt` and `f_log.txt` in the folder.
 A look is one number, see `game/scripts/data/avatar.gd`: names of the choices, how they are packed, and how the mesh is put together.
 Animations and faces are made in `game/scripts/view/rig.gd`. `./shots.sh <folder> looks` photographs every choice.
@@ -111,13 +113,15 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 - A knockout by a hazard counts only if an enemy hit the victim in the last 4 seconds.
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
+- Whoever was grabbed cannot be grabbed again by anyone for 3 seconds, counted from when they are back on their feet (`regrab_immunity` in `balance.gd`).
+- Energy: running (1.4 times as fast) empties it in 5 seconds, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
 - A rocket flies up to 8 m. Every thrown item stops within 5 m, rolling included.
 - Someone who disconnects is played by a bot; the seat is kept for 60 seconds.
 
 ## Known issues
 
 - Everyone wears the same clothes, because each file holds one outfit. Teams differ by ring, name and health bar colour.
-- The male file calls its hair-without-cap version a draft. The converter patches the forehead and neck; faint lines between the eyebrows remain.
+- The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head. Very close up, small uneven spots remain around the eyes of both characters.
 - **Placeholder art:** the approved icon and a llama model were not supplied. The llama, `icon.png` and `icon_fg.png` are stand-ins.
 - Not yet run on any phone, iPhone, real hotspot or internet server. Frame rate, heat and touch feel there are unknown.
 - The Docker and systemd files have not been run.

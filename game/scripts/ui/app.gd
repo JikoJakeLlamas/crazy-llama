@@ -572,9 +572,10 @@ func how_to() -> void:
 		["Health and respawn", "You have %d health. At zero you are out for %d seconds, then return at a random safe place with %d seconds of protection. Attacking ends the protection." % [b.max_hp, b.respawn_time, b.spawn_protection]],
 		["Two floors", "Use stairs and ramps to go up. Fight on the bridges, throw things and people down, but remember that they can come back up."],
 		["Hazards", "A red circle or shaking machine is a warning. Hammers, lava, falling ice, boulders, swings and steam hurt 5 to 15. Losing to a hazard gives nobody a point, unless an opponent just pushed you."]],
-		[["On a phone", "Left thumb: move. Right thumb: PUNCH (%d damage, quick), KICK (%d, slow, big push), GRAB, DODGE and JUMP. The buttons change with what you are carrying." % [b.punch_damage, b.kick_damage]],
-		["On a computer", "WASD to move. J punch, K kick, L grab, I throw or use, O drop, Space to jump, Shift to dodge."],
-		["Grab and throw", "GRAB picks up items and opponents. While carrying you can only move, throw or drop. A thrown opponent takes %d to %d damage, more when they fall from upstairs. If someone lifts you, mash the buttons to wriggle free." % [b.throw_player_damage_min, b.throw_player_damage_max]],
+		[["On a phone", "Left thumb: move. Right thumb: PUNCH (%d damage, quick), KICK (%d, slow, big push), GRAB, DODGE, JUMP and RUN (tap it on and off). The buttons change with what you are carrying." % [b.punch_damage, b.kick_damage]],
+		["On a computer", "WASD to move. J punch, K kick, L grab, I throw or use, O drop, Space to jump, Shift to dodge, hold Shift to run."],
+		["Grab and throw", "GRAB picks up items and opponents. While carrying you can only move, throw or drop. A thrown opponent takes %d to %d damage, more when they fall from upstairs. If someone lifts you, mash the buttons to wriggle free. Back on your feet, nobody can grab you for %d seconds." % [b.throw_player_damage_min, b.throw_player_damage_max, b.regrab_immunity]],
+		["Energy", "The blue bar below your health. Running empties it in %d seconds. Throwing an opponent takes %d%%, and you need that much to lift one. It fills up again in %d seconds while you are not running." % [b.run_time, roundi(b.throw_player_energy * 100), b.energy_regen_time]],
 		["Playing on local Wi-Fi", "Turn on one phone's hotspot or join the same router, open Local Wi-Fi, and let one player create the room. The full guide is on that screen."]]]
 	var place := MarginContainer.new()
 	_expand(place)

@@ -17,7 +17,7 @@ func _init() -> void:
 	var suite: String = a[0] if a.size() > 0 else "all"
 	var t0 := Time.get_ticks_msec()
 	if suite in ["arena", "all"]: test_arena()
-	if suite in ["combat", "all"]: test_combat()
+	if suite in ["combat", "all"]: test_combat(); _energy_tests()
 	if suite in ["items", "all"]: test_items()
 	if suite in ["rules", "all"]: test_rules()
 	if suite == "soak": soak(int(a[1]), float(a[2]))
@@ -204,6 +204,26 @@ func test_combat() -> void:
 	press(s, 0, Defs.B_GRAB)
 	run(s, b.hold_player_max + 0.1)
 	ok(s.players[0].holding == -1, "held players get free")
+	# Whoever was grabbed is safe from every other grab for 3 seconds, counted from when they are back on their feet.
+	for thrown in [true, false]:
+		s = duel({}, 4)
+		put(s, 3, Vector3(50, 0, 50)); put(s, 2, Vector3(52, 0, 50))
+		s.players[0].yaw = PI / 2
+		press(s, 0, Defs.B_GRAB)
+		ok(s.players[0].holding == 1, "grabbed")
+		if thrown: run(s, 0.3); press(s, 0, Defs.B_THROW)
+		else: run(s, b.hold_player_max + 0.1)
+		put(s, 0, Vector3(50, 0, 48))
+		var wait := 0.0
+		while not s.players[1].can_act() and wait < 6.0: s.step(); wait += DT
+		var free := 0.0
+		while free < 6.0:
+			put(s, 2, s.players[1].pos - Vector3(1, 0, 0), PI / 2)
+			s.players[2].cd.grab = 0.0
+			press(s, 2, Defs.B_GRAB)
+			if s.players[2].holding == 1: break
+			free += DT
+		ok(free > 2.85 and free < 3.15, "%s: safe from a second enemy for %.2f s" % ["thrown" if thrown else "let go", free])
 	# throw from the second floor
 	s = duel()
 	put(s, 0, Vector3(33.0, 3, 35.5), 0.0)
@@ -245,6 +265,82 @@ func test_combat() -> void:
 func throw_test(s: MatchSim, type: int) -> void:
 	s.players[0].item = type
 	s.players[0].item_uses = Defs.item(type).uses
+
+## Running empties the energy in 5 seconds, 10 seconds fill it, throwing a player takes 60%.
+func _energy_tests() -> void:
+	var b := Defs.bal
+	var s := duel()
+	put(s, 1, Vector3(5, 0, 5))
+	var p := s.players[0]
+	# Back and forth on a free piece of floor, on both sides of the network.
+	var pred := Predictor.new(s.arena)
+	pred.me.slot = 0
+	pred.correct(s.tick, s.own_snapshot(0), p.yaw)
+	var secs := 0.0
+	var fastest := 0.0
+	var worst := 0.0
+	while not p.tired and secs < 9.0:
+		var mv := Vector2(-1 if fmod(secs, 1.0) < 0.5 else 1, 0)
+		pred.tick(mv, Defs.B_RUN)
+		p.invincible_t = 1.0      # the hammers are not part of this
+		press(s, 0, Defs.B_RUN, mv)
+		secs += DT
+		fastest = maxf(fastest, absf(p.vel.x))
+		worst = maxf(worst, maxf(pred.me.pos.distance_to(p.pos), absf(pred.me.energy - p.energy)))
+	ok(absf(secs - 5.0) < 0.1, "running empties the energy in %.2f s" % secs)
+	ok(absf(fastest - b.walk_speed * b.run_speed_mul) < 0.05, "running is %.1f m/s" % fastest)
+	ok(worst < 0.02, "the client predicts running, off by %.3f" % worst)
+	fastest = 0.0
+	for i in 12:
+		press(s, 0, Defs.B_RUN, Vector2(1, 0))
+		if i > 6: fastest = maxf(fastest, absf(p.vel.x))
+	ok(fastest < b.walk_speed + 0.05 and fastest > 0.0, "whoever is out of energy walks, %.1f m/s" % fastest)
+	p.energy = 0.0
+	secs = 0.0
+	while p.energy < 1.0 and secs < 15.0: press(s, 0, 0, Vector2(sin(secs * 9.0), 0)); secs += DT
+	ok(absf(secs - 10.0) < 0.1, "walking around, the energy is full again in %.2f s" % secs)
+	# standing with the button held costs nothing, heavy things cannot be carried at a run
+	for i in 30: press(s, 0, Defs.B_RUN)
+	ok(p.energy == 1.0, "standing still costs nothing")
+	p.item = 10; p.item_uses = 1
+	for i in 10: press(s, 0, Defs.B_RUN, Vector2(0, 1))
+	ok(p.energy == 1.0 and not p.running, "no running with something heavy")
+	# lifting and throwing
+	s = duel()
+	p = s.players[0]
+	p.yaw = PI / 2
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[1].state == St.HELD and p.energy == 1.0, "lifting alone costs nothing")
+	press(s, 1, Defs.B_RUN)
+	var left := s.players[1].hold_t
+	press(s, 1, Defs.B_RUN)
+	ok(absf(left - s.players[1].hold_t - DT) < 0.001, "holding the run button is not wriggling")
+	press(s, 0, Defs.B_THROW)
+	ok(absf(p.energy - 0.4) < 0.01, "a throw takes 60%%, %.0f%% left" % (p.energy * 100))
+	for e in [0.55, 0.62]:
+		s = duel()
+		p = s.players[0]
+		p.yaw = PI / 2
+		p.energy = e
+		s.events.clear()
+		press(s, 0, Defs.B_GRAB)
+		ok((p.holding == 1) == (e > 0.6) and has_event(s, MatchSim.Ev.TIRED) == (e < 0.6), "lifting someone with %d%%" % int(e * 100))
+	p.energy = 0.2
+	p.reset_life()
+	ok(p.energy == 1.0, "a new life starts with full energy")
+	# bots use it too
+	var r := []
+	for i in 10: r.append({"name": "B%d" % i, "chr": i, "team": i % 2, "peer": 0, "difficulty": 2})
+	s = MatchSim.new({"arena": 1, "seed": 3}, r)
+	var ran := 0
+	var threw := 0
+	for i in 30 * 60:
+		s.events.clear()
+		s.step()
+		for q in s.players: ran += int(q.running)
+		threw += s.events.filter(func(x): return x[0] == MatchSim.Ev.THROW and x[2] == 0).size()
+	ok(ran > 300 and threw > 0, "ten bots ran %.0f s and threw %d players in a minute" % [ran * DT, threw])
+	print("  bots: %.0f s of running, %d players thrown" % [ran * DT, threw])
 
 ## Poop on the face: staggers, gropes about, gets no aiming help, and the client predicts the same steps.
 func _blind_tests() -> void:

@@ -38,7 +38,7 @@ func tick(mv: Vector2, press: int) -> PackedByteArray:
 	return b
 
 func correct(tick_: int, own: PackedByteArray, yaw: float) -> void:
-	if own.size() < 49: return
+	if own.size() < 53: return
 	server_tick = tick_
 	var ack := own.decode_u32(0)
 	while not pending.is_empty() and pending[0][0] <= ack: pending.pop_front()
@@ -51,9 +51,11 @@ func correct(tick_: int, own: PackedByteArray, yaw: float) -> void:
 	me.speed_mul = own.decode_u16(40) / 1000.0
 	me.can_dodge = own.decode_u8(42) & 1 != 0
 	me.on_floor = own.decode_u8(42) & 2 != 0
+	me.tired = own.decode_u8(42) & 4 != 0
 	item_uses = own.decode_u8(43)
 	me.state = own.decode_u8(44) as SimPlayer.St
 	me.poop_t = own.decode_float(45)
+	me.energy = own.decode_float(49)
 	me.yaw = yaw
 	var p := me.pos
 	for i in pending.size():

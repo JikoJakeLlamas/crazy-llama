@@ -31,6 +31,7 @@ func _part(dir: String, id: String) -> void:
 		var n := int(head.shapes[k])
 		p.shape_index[k] = f.get_buffer(n * 4).to_int32_array()
 		p.shape_move[k] = f.get_buffer(n * 12).to_vector3_array()
+		p.shape_turn[k] = f.get_buffer(n * 12).to_vector3_array()
 	if not "hair" in id:
 		for q in JSON.parse_string(FileAccess.get_file_as_string("%s/%s_rest.json" % [dir, id[0]])): p.rest.append(Vector3(q[0], q[1], q[2]))
 	var a := []
@@ -40,12 +41,14 @@ func _part(dir: String, id: String) -> void:
 	a[Mesh.ARRAY_TEX_UV] = p.uvs
 	a[Mesh.ARRAY_BONES] = p.bones
 	a[Mesh.ARRAY_WEIGHTS] = p.weights
-	a[Mesh.ARRAY_INDEX] = p.indices
+	# Nose and eyebrows are small and seen first, so every level keeps them whole.
+	var tail := p.indices.slice(p.indices.size() - int(head.tail))
+	a[Mesh.ARRAY_INDEX] = p.indices.slice(0, p.indices.size() - int(head.tail))
 	var im := ImporterMesh.new()
 	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, a)
 	im.generate_lods(60.0, 25.0, [])
 	var levels := []
-	for l in im.get_surface_lod_count(0): levels.append([im.get_surface_lod_size(0, l) * (1.0 if "hair" in id else 3.0), im.get_surface_lod_indices(0, l)])
+	for l in im.get_surface_lod_count(0): levels.append([im.get_surface_lod_size(0, l) * (1.0 if "hair" in id else 3.0), im.get_surface_lod_indices(0, l) + tail])
 	for l in levels: p.lods[l[0]] = l[1]
 	var err := ResourceSaver.save(p, "res://avatars/%s.res" % id, ResourceSaver.FLAG_COMPRESS)
 	# The light copy starts at a coarser level and keeps only the vertices that level uses.
@@ -75,10 +78,12 @@ func _only(p: AvatarPart, levels: Array, from: int) -> AvatarPart:
 	for k in p.shape_index:
 		var at := PackedInt32Array()
 		var by := PackedVector3Array()
+		var turn := PackedVector3Array()
 		for i in p.shape_index[k].size():
 			if to.has(p.shape_index[k][i]):
-				at.append(to[p.shape_index[k][i]]); by.append(p.shape_move[k][i])
+				at.append(to[p.shape_index[k][i]]); by.append(p.shape_move[k][i]); turn.append(p.shape_turn[k][i])
 		o.shape_index[k] = at
 		o.shape_move[k] = by
+		o.shape_turn[k] = turn
 	o.rest = p.rest
 	return o

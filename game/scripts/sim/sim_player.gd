@@ -27,6 +27,9 @@ var cd_dodge := 0.0
 var can_dodge := true
 var launch_left := 0.0
 var landed := false
+var energy := 1.0
+var tired := false     # ran until the bar was empty
+var running := false
 var poop_t := 0.0      # poop on the face: walks blind while this runs
 # server only
 var hp := 100
@@ -71,6 +74,7 @@ func reset_life() -> void:
 	state = St.NORMAL
 	state_t = 0.0
 	hp = Defs.bal.max_hp
+	energy = 1.0; tired = false; running = false
 	speed_mul = 1.0; launch_left = 0.0; on_floor = true; can_dodge = true
 	atk = 0; atk_t = 0.0; atk_done = true
 	item = 0; item_uses = 0; holding = -1; held_by = -1
@@ -95,6 +99,7 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 			state_t = 0.0
 			if state != St.LAUNCH and state != St.HELD and state != St.DEAD:
 				state = St.NORMAL
+	_tire(mv, press, b)
 	if state == St.HELD or state == St.DEAD: return
 	mv = mv.limit_length(1.0)
 	if poop_t > 0.0: mv = _blind(mv, t)
@@ -112,7 +117,7 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 			flat = dd * b.dodge_speed
 		else:
 			var accel := b.air_accel
-			var sp := b.walk_speed * speed_mul * (0.45 if state == St.ATTACK else 1.0)
+			var sp := b.walk_speed * speed_mul * (b.run_speed_mul if running else 1.0) * (0.45 if state == St.ATTACK else 1.0)
 			if s == Arena.Surf.QUICKSAND: sp *= b.slow_speed_mul
 			if on_floor:
 				if s == Arena.Surf.ICE: accel = b.ice_accel
@@ -176,6 +181,16 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 		else:
 			pos.y = ny
 			on_floor = false
+
+## Running empties the bar, everything else fills it. Hands must be free of anything heavy, as for a dodge.
+func _tire(mv: Vector2, press: int, b: Balance) -> void:
+	running = press & Defs.B_RUN and state == St.NORMAL and can_dodge and not tired and poop_t <= 0.0 and mv.length() > 0.5
+	if running:
+		energy = maxf(0.0, energy - DT / b.run_time)
+		tired = energy < 0.0001
+	else:
+		energy = minf(1.0, energy + DT / b.energy_regen_time)
+		if energy >= b.run_again_energy: tired = false
 
 ## Someone who cannot see staggers off course, and feels the way around even without being told to walk.
 ## Only the match time and the slot decide how, so the client predicts exactly the same steps.

@@ -53,6 +53,7 @@ var _press := 0
 var _cam_at := Vector3(30, 0, 30)
 var _over := false
 var _sweat := 0.0
+var _dust := {}
 var _smoke := 0.0
 var _warm := false
 var _beep := -1
@@ -199,6 +200,7 @@ func _physics_process(_dt: float) -> void:
 		var right := Vector2(CAM_DIR.z, -CAM_DIR.x).normalized()
 		var fwd := Vector2(-CAM_DIR.x, -CAM_DIR.z).normalized()
 		mv = right * mv.x + fwd * -mv.y
+	if not bot_input.is_valid() and mv != Vector2.ZERO and pad.wants_run(): press |= Defs.B_RUN
 	if phase != MatchSim.Phase.PLAY and phase != MatchSim.Phase.OVERTIME:
 		mv = Vector2.ZERO
 		press = 0
@@ -304,6 +306,9 @@ func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt
 	elif fl & 4: tint = Color(0.3, 0.45, 1.0, 0.35)
 	elif fl & 2 and int(clock * 10) % 2: tint = Color(1, 1, 1, 0.5)
 	_tint(r, tint)
+	if (pred.me.running if i == me else fl & 1024 != 0) and ground:      # dust under running feet
+		_dust[i] = _dust.get(i, 0.0) - dt
+		if _dust[i] < 0.0: _dust[i] = 0.16; fx.burst("dust", p + Vector3.UP * 0.12, Color(0, 0, 0, 0), 0.55)
 	if r.holding or (r.held_item > 0 and Defs.item(r.held_item).heavy):
 		_sweat -= dt
 		if _sweat < 0.0:
@@ -457,6 +462,11 @@ func _event(e: Array) -> void:
 			rigs[e[1]].picked()
 			_show("grab_lift", shown[e[1]])
 			if _mine(e[1], e[2]): Sfx.personal("grab")
+		Ev.TIRED:
+			if e[1] == me:
+				hud.tip("Too tired!", "You need %d%% energy to lift someone" % roundi(Defs.bal.throw_player_energy * 100))
+				hud.weak()
+				Sfx.personal("back")
 		Ev.USE:
 			rigs[e[1]].squash()
 			fx.burst("star", shown[e[1]] + Vector3.UP, Defs.item(e[2]).color)

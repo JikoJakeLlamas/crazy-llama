@@ -320,6 +320,20 @@ func buttons(g: GameView, sim: MatchSim) -> void:
 	await wait(0.02)
 	await shot("buttons_pressed")
 	g.pad._stick = -1
+	g.pad._flash.clear()
+	g.bot_input = func(): return [Vector2(-0.7, -0.7), Defs.B_RUN]
+	me.energy = 0.8
+	g.pad.running = true
+	g.pad._still = -9.0
+	await wait(0.6)
+	await shot("buttons_running")
+	g.bot_input = func(): return [Vector2.ZERO, 0]
+	g.pad.running = false
+	me.energy = 0.3
+	await wait(0.2)
+	sim.emit([MatchSim.Ev.TIRED, g.me])
+	await wait(0.15)
+	await shot("buttons_tired")
 	var kinds := {}
 	for t in range(1, 26):
 		var k := Defs.item(t).kind

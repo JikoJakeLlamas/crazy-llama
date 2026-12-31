@@ -56,9 +56,17 @@ func tick(sim: MatchSim, p: SimPlayer) -> Array:
 			next_think = 0.0
 			strafe = -strafe
 	last_pos = p.pos
+	if _wants_run(sim, p): press |= Defs.B_RUN
 	if path_i < path.size() and path[path_i].y - p.pos.y > 0.6 and Vector2(path[path_i].x - p.pos.x, path[path_i].z - p.pos.z).length() < 1.6:
 		press |= Defs.B_JUMP
 	return [mv, press]
+
+## Runs away with all it has. Towards an enemy it keeps enough energy to lift and throw them.
+func _wants_run(sim: MatchSim, p: SimPlayer) -> bool:
+	if mode == Mode.FLEE or mode == Mode.ESCAPE: return true
+	if skill == 0 or (mode != Mode.CHASE and mode != Mode.SEEK): return false
+	var keep := sim.bal.throw_player_energy + 0.05
+	return p.pos.distance_to(goal) > 5.0 and p.energy > (keep if p.running else 0.95)
 
 ## Poop on the face: no targets, no paths, no hazards. Wanders anywhere and swings at nothing.
 func _blind(sim: MatchSim) -> Array:
@@ -196,6 +204,6 @@ func _fight(sim: MatchSim, p: SimPlayer) -> int:
 		return 0
 	if d < 1.5 and level:
 		var r := rng.randf()
-		if r < 0.18 and e.grab_immune <= 0.0 and e.protect <= 0.0: return Defs.B_GRAB
+		if r < 0.18 and p.energy >= sim.bal.throw_player_energy and e.grab_immune <= 0.0 and e.protect <= 0.0: return Defs.B_GRAB
 		return Defs.B_KICK if r < 0.45 and p.cd.kick <= 0.0 else Defs.B_PUNCH
 	return 0

@@ -16,6 +16,7 @@ var note := ""             # connection message
 var _poop := 0.0
 var _poop_t := 0.0     # since it hit
 var _blind := false
+var _weak := 0.0       # shakes the energy bar
 # x, y as parts of the screen, radius in pixels of a 720 px high screen
 const SPLATS := [[0.5, 0.42, 150], [0.3, 0.3, 120], [0.7, 0.33, 125], [0.16, 0.5, 110], [0.85, 0.52, 115], [0.4, 0.68, 105], [0.62, 0.7, 110], [0.1, 0.18, 85], [0.9, 0.16, 90], [0.52, 0.12, 80], [0.22, 0.8, 80], [0.8, 0.84, 80]]
 
@@ -57,12 +58,17 @@ func tip(title: String, hint: String) -> void:
 	_hint = hint
 	_tip_t = 2.4
 
+## Not enough energy for what the player wanted.
+func weak() -> void:
+	_weak = 1.0
+
 func banner(text: String, secs: float) -> void:
 	_banner = text
 	_banner_t = secs
 
 func _process(dt: float) -> void:
 	_tip_t -= dt
+	_weak = maxf(0.0, _weak - dt * 1.6)
 	_banner_t -= dt
 	for p in _pops: p[4] += dt
 	_pops = _pops.filter(func(p): return p[4] < 0.9)
@@ -146,10 +152,12 @@ func _bars(s: GameView.Snap, u: float) -> void:
 		var mine := i == game.me
 		var w := (92.0 if mine else 62.0) * u
 		var at := game.cam.unproject_position(top)
+		if mine: at.y -= 9.0 * u          # room for the energy below
 		at.y = maxf(at.y, 30.0 * u)       # still readable at the upper edge
 		var team := Defs.team_color(game.info[i].team, game.ffa) if not game.ffa else Color(0.98, 0.36, 0.3)
 		bar.draw(self, at, w, mine, team, s.flags[i])
 		if mine:
+			HealthBar.draw_energy(self, at + Vector2(3, 17) * u, 78.0 * u, game.pred.me.energy, game.pred.me.tired, Defs.bal.throw_player_energy, _weak)
 			_text(at + Vector2(3 * u, 5 * u), str(s.hp[i]), int(14 * u), Color.WHITE, true, 5)
 		_text(at - Vector2(0, (15 if mine else 11) * u), "YOU" if mine else game.info[i].name, int((17 if mine else 13) * u), Color(1, 0.95, 0.4) if mine else Color(1, 1, 1, 0.95), true, 5)
 

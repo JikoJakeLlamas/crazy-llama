@@ -4,7 +4,7 @@ extends RefCounted
 ## Clients send button requests; everything that matters is decided here.
 
 enum Phase { COUNTDOWN, PLAY, OVERTIME, ROUND_END, MATCH_END }
-enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP }
+enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP, TIRED }
 const DT := 1.0 / 30.0
 const St := SimPlayer.St
 const K := ItemDef.Kind
@@ -219,7 +219,7 @@ func _step_player(p: SimPlayer) -> void:
 		emit([Ev.JUMP, p.slot])
 	if not in_play(): return
 	if p.state == St.HELD:
-		if press: p.hold_t -= bal.struggle_per_press
+		if press & ~Defs.B_RUN: p.hold_t -= bal.struggle_per_press
 		return
 	if p.can_act() and press: _act(p, press)
 	_step_attack(p)
@@ -227,7 +227,9 @@ func _step_player(p: SimPlayer) -> void:
 
 func _timers(p: SimPlayer) -> void:
 	for k in p.cd: p.cd[k] = maxf(0.0, p.cd[k] - DT)
-	p.grab_immune -= DT; p.cc_immune -= DT; p.protect -= DT; p.hazard_cd -= DT
+	# Does not run out while you fly or lie on the ground, so a throw leaves you the full time on your feet.
+	if p.state != St.LAUNCH and p.state != St.GETUP: p.grab_immune -= DT
+	p.cc_immune -= DT; p.protect -= DT; p.hazard_cd -= DT
 	p.speed_t -= DT; p.shield_t -= DT; p.invincible_t -= DT; p.slow_t -= DT; p.dizzy_t -= DT
 	p.combo_t -= DT
 	if p.combo_t <= 0.0: p.combo = 0
@@ -384,6 +386,8 @@ func _grab(p: SimPlayer) -> void:
 		if l < best and (l < 0.4 or p.forward().dot(to / l) > 0.4) and arena.clear_line(p.pos + Vector3.UP, e.pos + Vector3.UP):
 			best = l
 			foe = e
+	var weak := foe != null and p.energy < bal.throw_player_energy
+	if weak: foe = null
 	if foe:
 		foe.state = St.HELD
 		foe.state_t = 0.0
@@ -399,6 +403,7 @@ func _grab(p: SimPlayer) -> void:
 		_remove_pickup(pick)
 		emit([Ev.PICKUP, p.slot, pick.type, pick.id])
 	else:
+		if weak: emit([Ev.TIRED, p.slot])
 		emit([Ev.SWING, p.slot, 4, 0])
 
 func _grabbable(e: SimPlayer) -> bool:
@@ -429,6 +434,7 @@ func _throw_player(p: SimPlayer) -> void:
 	var v := players[p.holding]
 	_assist(p, 5.0, 0.8)
 	_release(p)
+	p.energy = maxf(0.0, p.energy - bal.throw_player_energy)
 	var up := bal.throw_up_velocity
 	if arena.ceiling(p.pos.x, p.pos.z, p.pos.y) < 90.0: up = 2.5
 	_launch(v, p.forward() * 5.5, up, bal.player_throw_distance)
@@ -893,7 +899,7 @@ func push_input(slot: int, seq: int, mv: Vector2, press: int) -> void:
 	var p := players[slot]
 	if seq <= p.ack or (not p.queue.is_empty() and seq <= p.queue[-1][0]): return
 	if not (is_finite(mv.x) and is_finite(mv.y)): return
-	p.queue.append([seq, mv.limit_length(1.0), press & 127])
+	p.queue.append([seq, mv.limit_length(1.0), press & 255])
 	# One input is used per tick, so sending faster gains nothing. Old ones are merged away.
 	while p.queue.size() > 5:
 		var old: Array = p.queue.pop_front()
@@ -919,6 +925,7 @@ func shared_snapshot() -> PackedByteArray:
 		if p.dizzy_t > 0.0: f |= 128
 		if p.out: f |= 256
 		if not p.connected: f |= 512
+		if p.running and p.state == St.NORMAL: f |= 1024
 		b.encode_u16(o, f)
 		b.encode_u8(o + 2, p.state | (p.atk << 4))
 		b.encode_u16(o + 3, int(p.pos.x * 100.0))
@@ -945,7 +952,7 @@ func shared_snapshot() -> PackedByteArray:
 func own_snapshot(slot: int) -> PackedByteArray:
 	var p := players[slot]
 	var b := PackedByteArray()
-	b.resize(49)
+	b.resize(53)
 	b.encode_u32(0, p.ack)
 	b.encode_float(4, p.pos.x)
 	b.encode_float(8, p.pos.y)
@@ -957,10 +964,11 @@ func own_snapshot(slot: int) -> PackedByteArray:
 	b.encode_float(32, p.launch_left)
 	b.encode_float(36, p.cd_dodge)
 	b.encode_u16(40, int(p.speed_mul * 1000.0))
-	b.encode_u8(42, (1 if p.can_dodge else 0) | (2 if p.on_floor else 0))
+	b.encode_u8(42, (1 if p.can_dodge else 0) | (2 if p.on_floor else 0) | (4 if p.tired else 0))
 	b.encode_u8(43, p.item_uses)
 	b.encode_u8(44, p.state)
 	b.encode_float(45, p.poop_t)
+	b.encode_float(49, p.energy)
 	return b
 
 ## Everything a joining or reconnecting client needs that is not in snapshots.

@@ -27,6 +27,8 @@ var _flash := {}
 var _buttons: Array = []     # [label, bit, centre, radius, colour, icon]
 var touch := false
 var _free := {}         # fingers that are not on a button: number -> place
+var running := false    # the RUN button is on
+var _still := 0.0       # how long you have been standing with it on
 var _apart := 0.0       # how far apart two of them were while zooming, 0 = not zooming
 var _zooms: Array = []  # [icon, factor, centre], next to the pause button
 
@@ -81,6 +83,15 @@ func _tap_zoom(at: Vector2) -> bool:
 		if at.distance_to(z[2]) < 30.0: game.zoom_by(z[1]); Sfx.personal("select"); return true
 	return false
 
+## The RUN button stays on until it is tapped again, you stand still, or the energy is gone. On a keyboard: hold Shift.
+func wants_run() -> bool:
+	return running or Input.is_physical_key_pressed(KEY_SHIFT)
+
+func _keep_running(dt: float) -> void:
+	_still = 0.0 if move_vector().length() > 0.5 else _still + dt
+	var p := game.pred.me
+	if _still > 0.4 or p.tired or not p.can_dodge or p.state == SimPlayer.St.DEAD or p.state == SimPlayer.St.HELD: running = false
+
 func take_press() -> int:
 	var p := _press
 	_press = 0
@@ -128,6 +139,7 @@ func _refresh() -> void:
 	for i in 4:
 		if set_[i]: _buttons.append([set_[i][0], set_[i][1], spots[i][0], spots[i][1] * u, set_[i][2], set_[i][0].to_lower()])
 	_buttons.append(["JUMP", 32, c + Vector2(-272, -40) * u, 52 * u, GREEN, "jump"])
+	if not holding and (item <= 0 or not Defs.item(item).heavy): _buttons.append(["RUN", Defs.B_RUN, c + Vector2(-236, -152) * u, 52 * u, HealthBar.ENERGY, "run"])
 
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and not e.pressed:
@@ -143,8 +155,9 @@ func _input(e: InputEvent) -> void:
 			if _tap_zoom(e.position) or e.position.y < size.y * 0.16: return
 			for b in _buttons:
 				if e.position.distance_to(b[2]) < b[3] * 1.2:
-					_press |= b[1]
 					_flash[b[1]] = PRESS
+					if b[1] == Defs.B_RUN: running = not running and not game.pred.me.tired; _still = 0.0
+					else: _press |= b[1]
 					return
 			if not _pinch(e.index, e.position): _grab(e.index, e.position)
 	elif e is InputEventScreenDrag and _apart > 0.0 and _free.has(e.index):
@@ -170,6 +183,7 @@ func _process(dt: float) -> void:
 	for k in _flash.keys():
 		_flash[k] -= dt
 		if _flash[k] <= 0.0: _flash.erase(k)
+	if game.pred: _keep_running(dt)
 	_refresh()
 	queue_redraw()
 
@@ -182,8 +196,8 @@ func _draw() -> void:
 		draw_style_box(Ui.box(Color(0.075, 0.06, 0.155, 0.62), 14), Rect2(z[2] - Vector2(26, 26), Vector2(52, 52)))
 		draw_texture_rect(Icons.tex(z[0]), Rect2(z[2] - Vector2(12, 12), Vector2(24, 24)), false, Color(1, 1, 1, 0.35 if full else 1.0))
 	if not touch:
-		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
-		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
+		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge, hold to run   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
+		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge, hold to run   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
 		return
 	for i in _buttons.size(): _draw_button(_buttons[i], i == 0, u)
 
@@ -209,6 +223,7 @@ func _draw_button(b: Array, main: bool, u: float) -> void:
 		_art("pad_glass", at, rad)
 		if hit > 0.0: _art("pad_face", at, rad, Color(tint, 0.85 * hit))
 		_art("pad_rim", at, rad, Color(tint.lerp(Color.WHITE, hit), 0.95))
+	if b[1] == Defs.B_RUN: _draw_energy(at, rad, u)
 	if hit > 0.0: _art("pad_ring", at, b[3] * (1.0 + 0.45 * (1.0 - hit)), Color(tint.lightened(0.4), hit))
 	# The picture, with its name in small letters below.
 	var wide: float = rad * 0.98
@@ -217,6 +232,14 @@ func _draw_button(b: Array, main: bool, u: float) -> void:
 	var fs := int((19 if main else 14) * u)
 	var w := Ui.font().get_string_size(b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	draw_string(Ui.font(), at + Vector2(-w / 2.0, rad * (0.64 if main else 0.68)), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.95))
+
+## The rim of the RUN button is the energy that is left. While running the button glows.
+func _draw_energy(at: Vector2, rad: float, u: float) -> void:
+	var p := game.pred.me
+	var c := HealthBar.TIRED if p.tired else HealthBar.ENERGY
+	if running: _art("pad_glow", at, rad * 1.08, Color(c, 0.9)); _art("pad_face", at, rad * 0.94, Color(c, 0.55))
+	draw_arc(at, rad * 0.975, 0.0, TAU, 40, Color(0.05, 0.03, 0.12, 0.85), 7.0 * u, true)
+	if p.energy > 0.01: draw_arc(at, rad * 0.975, -PI / 2.0, -PI / 2.0 + TAU * p.energy, 40, c, 5.0 * u, true)
 
 ## The joystick. While no finger is on it, a faint one shows where a thumb would rest.
 func _draw_stick(u: float) -> void:

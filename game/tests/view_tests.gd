@@ -41,8 +41,11 @@ func _ready() -> void:
 	for s in ["punch", "kick", "hit", "ouch", "swing", "grab", "pickup", "throw", "drop", "heal", "ko", "respawn", "slam", "steam", "sizzle", "icefall", "jump", "land", "cry", "laugh", "llama", "click", "back", "select", "confirm", "logo", "count", "tick", "go", "win", "lose", "music_menu", "music_battle"]:
 		ok(Sfx._stream(s) != null, "sound " + s)
 	_stick(g.pad)
+	_run_button(g)
+	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
 	_avatars()
+	_heads()
 	ok(Settings.emitters() >= 15 and g.fx.pool.size() == Settings.emitters(), "particle pool")
 	_results()
 	_face()
@@ -55,6 +58,33 @@ func _ready() -> void:
 	get_tree().quit(1 if fails else 0)
 
 ## Every choice of the customize screen changes the model, and no number can break it.
+## Every nose and pair of eyebrows must be plain to see, and no hairdo may leave a hole in the head.
+func _heads() -> void:
+	for g in 2:
+		var base := Avatar.with(Avatar.with(0, Avatar.GENDER, g), Avatar.HAIR, 3)
+		for slot in [Avatar.NOSE, Avatar.BROWS]:
+			var all: Array[PackedVector3Array] = []
+			for v in Avatar.COUNT[slot]: all.append(Avatar.mesh(Avatar.with(base, slot, v)).surface_get_arrays(0)[Mesh.ARRAY_VERTEX])
+			for a in all.size():
+				for b in a:
+					var most := 0.0
+					for i in all[a].size(): most = maxf(most, all[a][i].distance_to(all[b][i]))
+					ok(most > 0.006, "%s %d and %d of %s differ by %.1f mm" % [Avatar.SLOTS[slot], b, a, ["men", "women"][g], most * 1000])
+		for fine in [false, true]:
+			var p := Avatar.part(["m_base", "f_base"][g], fine)
+			for k: String in p.shape_index: ok(p.shape_turn[k].size() == p.shape_index[k].size() and p.shape_move[k].size() == p.shape_index[k].size(), "shape %s is complete" % k)
+			for hair in Avatar.COUNT[Avatar.HAIR]:
+				var code := Avatar.with(base, Avatar.HAIR, hair)
+				var t := Avatar.mesh(code, fine).generate_triangle_mesh()
+				var middle: Vector3 = Avatar.rest(code)[Rig.B.HEAD] + Vector3(0, 0.17, 0)
+				var holes := 0
+				for i in 400:
+					var up := 1.0 - 1.75 * (i + 0.5) / 400                # evenly over the ball, except straight down the neck
+					var d := Vector3(sin(i * 2.39996) * sqrt(1 - up * up), up, cos(i * 2.39996) * sqrt(1 - up * up))
+					var hit := t.intersect_ray(middle, d)
+					if hit.is_empty() or hit.position.distance_to(middle) > 0.5: holes += 1
+				ok(holes == 0, "hairdo %d of %s: %d of 400 directions look out of the head" % [hair, ["men", "women"][g], holes])
+
 func _avatars() -> void:
 	for g in 2:
 		var base := Avatar.with(Avatar.with(0, Avatar.GENDER, g), Avatar.HAIR, 3)
@@ -347,6 +377,37 @@ func _results() -> void:
 				ok(names.size() == n and st.tags.size() == n, "%d names on the results screen, winner %d" % [n, winner])
 				st.free()
 
+func _run_button(g: GameView) -> void:
+	var p := g.pad
+	p.touch = true
+	p._refresh()
+	var b: Array = p._buttons.filter(func(x): return x[0] == "RUN")[0]
+	for o in p._buttons: ok(o == b or o[2].distance_to(b[2]) > o[3] + b[3], "RUN does not touch " + o[0])
+	ok(b[2].x - b[3] > p.size.x * 0.5, "RUN stays off the joystick half")
+	var tap := func() -> void:
+		for down in [true, false]:
+			var e := InputEventScreenTouch.new()
+			e.index = 3; e.position = b[2]; e.pressed = down
+			p._input(e)
+	tap.call()
+	ok(p.running and p.wants_run() and p.take_press() == 0, "RUN switches running on")
+	tap.call()
+	ok(not p.running, "and off")
+	tap.call()
+	p._stick = 0; p._origin = Vector2(200, 400); p._finger = p._origin + Vector2(400, 0)
+	for i in 20: p._keep_running(0.05)
+	ok(p.running, "it stays on while you move")
+	g.pred.me.tired = true
+	p._keep_running(0.05)
+	ok(not p.running, "it ends when the energy is gone")
+	tap.call()
+	ok(not p.running, "the tired cannot start")
+	g.pred.me.tired = false
+	tap.call()
+	p._stick = -1
+	for i in 20: p._keep_running(0.05)
+	ok(not p.running, "it ends when you stand still")
+
 func _stick(p: TouchPad) -> void:
 	var w := p.size.x
 	var h := p.size.y
@@ -416,10 +477,11 @@ func _stick(p: TouchPad) -> void:
 		for way in [Vector2.ZERO, Vector2(0.95, 0), Vector2(0, -0.95), Vector2(-0.95, 0)]:
 			p.take_press()
 			finger.call(q[2] + way * q[3], true, 0); finger.call(q[2] + way * q[3], false, 0)
-			ok(p.take_press() == q[1], "button %s answers" % q[0])
+			if q[0] == "RUN": ok(p.running, "button RUN answers"); p.running = false
+			else: ok(p.take_press() == q[1], "button %s answers" % q[0])
 		ok(Icons.SHAPES.has(q[5]) and q[2].x - q[3] > w * 0.5 and q[2].x + q[3] < w and q[2].y + q[3] < h, "button %s has its place" % q[0])
 		for k in i: ok(q[2].distance_to(p._buttons[k][2]) > q[3] + p._buttons[k][3], "%s and %s do not touch" % [q[0], p._buttons[k][0]])
-	for n in ["punch", "kick", "grab", "dodge", "jump", "throw", "drop", "smash", "use", "fire", "heal"]: ok(not Icons.tex(n).get_image().is_invisible(), "picture " + n)
+	for n in ["punch", "kick", "grab", "dodge", "jump", "run", "throw", "drop", "smash", "use", "fire", "heal"]: ok(not Icons.tex(n).get_image().is_invisible(), "picture " + n)
 	for z in p._zooms:
 		Settings.data.zoom = 1.0
 		finger.call(z[2], true, 0); finger.call(z[2], false, 0)

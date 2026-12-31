@@ -27,6 +27,7 @@ const SHAPES := {
 	"kick": "<path d='M9 2.8h5.6v7.4c0 1.3.8 2 2 2.4l2.9.9c1.5.5 2.3 1.7 2.3 3.2v.9H9z' fill='#fff' stroke='none'/><rect x='9' y='18.6' width='12.8' height='2.4' rx='1.2' fill='#fff' stroke='none'/><path d='M2.6 6.4h3.2M1.8 11.6h4M2.6 16.8h3.2' stroke-width='2'/>",
 	"grab": "<path d='M8.3 11.5V6M11.5 11V3.9M14.7 11V4.7M17.9 12.5V7.3' stroke-width='2.7'/><path d='M6.95 10.6h12.3v4.2c0 3.8-2.4 6.4-6 6.4-2.7 0-4.3-1.2-5.7-3.5L4 12.4c-.8-1.5 1.1-2.8 2.3-1.5l.7.8z' fill='#fff' stroke='none'/>",
 	"dodge": "<path d='M12.6 5l7 7-7 7M4.6 5l7 7-7 7' stroke-width='3'/>",
+	"run": "<circle cx='15.6' cy='4.4' r='2.5' fill='#fff' stroke='none'/><path d='M13 8.4l-3.300 5.200 4 2.400-1.600 5.400M9.900 13.400l-1.700 3.600-4.400.300M8 9.300l5-1.100 2.600 3.600 3.600.500' stroke-width='2.700'/><path d='M2 6.200h4.200M1.800 10.600h2.700' stroke-width='1.900'/>",
 	"jump": "<path d='M12 16.4V4.6M6 10.2l6-6 6 6M5.5 20.8h13' stroke-width='3'/>",
 	"throw": "<circle cx='5.8' cy='17.6' r='3.3' fill='#fff' stroke='none'/><path d='M7.6 10.8c2.2-4.2 6.7-5.6 11.6-4M15.2 2.7l4.6 4.3-5.2 3.5' stroke-width='2.8'/>",
 	"drop": "<path d='M12 3.4v10.8M6.6 9.4l5.4 5.4 5.4-5.4M4.6 20.4h14.8' stroke-width='2.8'/>",
