@@ -266,7 +266,7 @@ func throw_test(s: MatchSim, type: int) -> void:
 	s.players[0].item = type
 	s.players[0].item_uses = Defs.item(type).uses
 
-## Running empties the energy in 5 seconds, 10 seconds fill it, throwing a player takes 60%.
+## Running empties the energy in 2 seconds, 10 seconds fill it, throwing a player takes 60%.
 func _energy_tests() -> void:
 	var b := Defs.bal
 	var s := duel()
@@ -287,7 +287,7 @@ func _energy_tests() -> void:
 		secs += DT
 		fastest = maxf(fastest, absf(p.vel.x))
 		worst = maxf(worst, maxf(pred.me.pos.distance_to(p.pos), absf(pred.me.energy - p.energy)))
-	ok(absf(secs - 5.0) < 0.1, "running empties the energy in %.2f s" % secs)
+	ok(absf(secs - 2.0) < 0.1, "running empties the energy in %.2f s" % secs)
 	ok(absf(fastest - b.walk_speed * b.run_speed_mul) < 0.05, "running is %.1f m/s" % fastest)
 	ok(worst < 0.02, "the client predicts running, off by %.3f" % worst)
 	fastest = 0.0

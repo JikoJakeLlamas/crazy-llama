@@ -51,6 +51,7 @@ func _ready() -> void:
 	_run_button(g)
 	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
+	_volcano()
 	_avatars()
 	_heads()
 	ok(Settings.emitters() >= 15 and g.fx.pool.size() == Settings.emitters(), "particle pool")
@@ -63,6 +64,28 @@ func _ready() -> void:
 	await _menus()
 	print("view: %s" % ("PASS" if fails == 0 else "%d FAILED" % fails))
 	get_tree().quit(1 if fails else 0)
+
+## The lava arena: everything around it is there, nothing of it stands where players walk, and what flies keeps moving.
+func _volcano() -> void:
+	var v := ArenaView.new()
+	v.setup(Arena.new(2))
+	add_child(v)
+	var kinds := {}
+	for n in v.find_children("*", "MeshInstance3D", true, false):
+		if not n.has_meta("kind"): continue
+		var kind: String = n.get_meta("kind")
+		kinds[kind] = kinds.get(kind, 0) + 1
+		ok(n.mesh != null and n.material_override.get_shader_parameter("picture") != null, "mesh and picture of " + kind)
+		var p: Vector3 = n.global_position
+		if kind == "volcanic_cliff": ok(p.x < 0.0 or p.x > 60.0 or p.z < 0.0 or p.z > 60.0, "a cliff stands inside the arena: %s" % p)
+	ok(kinds.size() == 4 and kinds.values().reduce(func(a, b): return a + b) == 38, "surroundings of the lava arena: %s" % kinds)
+	ok(v._motion.get_size() == Vector2i(48, 120) and v._rocks.size() == 4, "flying rocks, sparks and smoke")
+	var before := v._rocks.map(func(r): return r.position)
+	v.animate(0.5)
+	var moved := 0
+	for i in 4: if v._rocks[i].position.distance_to(before[i]) > 0.1: moved += 1
+	ok(moved == 4, "%d of 4 rocks fly" % moved)
+	v.free()
 
 ## Every choice of the customize screen changes the model, and no number can break it.
 ## Every nose and pair of eyebrows must be plain to see, and no hairdo may leave a hole in the head.

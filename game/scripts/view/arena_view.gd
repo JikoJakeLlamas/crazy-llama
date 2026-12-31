@@ -9,6 +9,11 @@ var _bars: Array[Node3D] = []
 var _mat: ShaderMaterial
 var _fade: ShaderMaterial
 var _last_cycle := {}
+var _lava: ShaderMaterial
+var _embers: ShaderMaterial
+var _rocks: Array[MeshInstance3D] = []
+var _motion: Image
+const LOOP := 4.0          # seconds after which everything that flies around the lava arena starts again
 signal hazard_fired(h: Hazard, pos: Vector3)
 
 func setup(arena: Arena) -> void:
@@ -16,13 +21,17 @@ func setup(arena: Arena) -> void:
 	_mat = ShaderMaterial.new()
 	_mat.shader = preload("res://scripts/view/arena.gdshader")
 	if a.index == 3: _mat.set_shader_parameter("tone", 0.68)     # snow is bright enough by itself
+	if a.index == 2:
+		_mat.set_shader_parameter("tone", 0.72)
+		_mat.set_shader_parameter("molten", true)
 	_fade = _mat.duplicate()
 	_fade.set_shader_parameter("can_fade", true)
 	for q in 4:
 		_mesh("floor_%d" % q, _mat)
 		# Whatever stands up could hide someone, so it becomes see-through in front of the player.
 		_mesh("solid_%d" % q, _fade)
-	_scenery()
+	if a.index == 2: _volcano()
+	else: _scenery()
 	if a.index == 0:
 		for k in 2:
 			var bars := _mesh("part_bars_%d" % k, _mat)
@@ -34,7 +43,7 @@ func setup(arena: Arena) -> void:
 		_mov.append(mi)
 		if m.sinks:
 			var glow := Builder.lava(Vector3(m.x + m.w / 2, 0.06, m.z + m.d / 2), Vector2(m.w, m.d))
-			glow.material_override = _mat
+			glow.material_override = _lava
 			add_child(glow)
 	for h in a.hazards: _hazard(h)
 
@@ -95,7 +104,6 @@ func _scenery() -> void:
 				var c := Color.from_hsv(rng.randf(), 0.6, 1.0)
 				if i % 2: f.box(Vector3(0, 0.9, 0), Vector3(1.8, 1.8, 1.8), c).box(Vector3(0, 0.9, 0), Vector3(1.2, 1.2, 1.84), Color.WHITE)
 				else: f.cyl(Vector3(0, 1.0, 0), Vector3(0.2, 2.0, 0.2), Color.WHITE).ball(Vector3(0, 2.6, 0), Vector3(1.6, 1.8, 1.6), c)
-			2: f.cone(Vector3(0, 1.6, 0), Vector3(3.4, 3.6, 3.0), Color(0.3, 0.2, 0.2)).cone(Vector3(0, 3.0, 0), Vector3(1.0, 1.0, 0.9), Color(1.0, 0.45, 0.1))
 			3:
 				if i % 2: f.cone(Vector3(0, 1.8, 0), Vector3(2.4, 4.0, 2.4), Color(0.75, 0.9, 1.0)).cone(Vector3(1, 1, 0.4), Vector3(1.4, 2.4, 1.4), Color(0.6, 0.82, 1.0))
 				else: f.cyl(Vector3(0, 0.6, 0), Vector3(0.5, 1.2, 0.5), Color(0.45, 0.3, 0.2)).cone(Vector3(0, 2.0, 0), Vector3(2.4, 2.4, 2.4), Color(0.25, 0.55, 0.45)).cone(Vector3(0, 3.0, 0), Vector3(1.7, 1.6, 1.7), Color(0.95, 0.98, 1.0))
@@ -104,6 +112,71 @@ func _scenery() -> void:
 				for k in 5: f.ball(Vector3(cos(k * 1.256) * 0.9, 3.0 + (k % 2) * 0.4, sin(k * 1.256) * 0.9), Vector3(1.9, 1.2, 1.9), Color(0.2, 0.55 + 0.06 * (k % 3), 0.22))
 	f.origin = Transform3D.IDENTITY
 	_add(f)
+
+## The surroundings of Crazy_Llama_Lava_Island_Animated.blend: a sea of lava, falls, cliffs, geysers, and what they throw up.
+func _volcano() -> void:
+	_lava = ShaderMaterial.new()
+	_lava.shader = preload("res://scripts/view/lava.gdshader")
+	_lava.set_shader_parameter("cells", load("res://arenas/lava_cells.png"))
+	for k in 2: _mesh("trench_%d" % k, _lava)
+	var fall: ShaderMaterial = _lava.duplicate()
+	fall.set_shader_parameter("falling", true)
+	for k in 4: _mesh("fall_%d" % k, fall)
+	var sea := Builder.lava(Vector3(30, -2.35, 30), Vector2(170, 170))
+	sea.material_override = _lava.duplicate()
+	sea.material_override.set_shader_parameter("heat", 0.0)
+	add_child(sea)
+	var scenery: Node3D = load("res://arenas/a2_scenery.scn").instantiate()
+	add_child(scenery)
+	var looks := {}
+	for mi: MeshInstance3D in scenery.get_children():
+		var kind: String = mi.get_meta("kind")
+		if not looks.has(kind):
+			looks[kind] = ShaderMaterial.new()
+			looks[kind].shader = preload("res://scripts/view/volcano.gdshader")
+			looks[kind].set_shader_parameter("picture", load("res://arenas/a2_%s.png" % kind))
+		mi.material_override = looks[kind]
+	_motion = load("res://arenas/a2_motion.res")
+	var kinds: PackedInt32Array = scenery.get_meta("kinds")
+	var bits := MultiMesh.new()
+	bits.transform_format = MultiMesh.TRANSFORM_3D
+	bits.use_colors = true
+	bits.use_custom_data = true
+	var ball := SphereMesh.new()
+	ball.radius = 0.5; ball.height = 1.0; ball.radial_segments = 7; ball.rings = 3
+	bits.mesh = ball
+	bits.instance_count = kinds.size() - kinds.count(0)
+	var n := 0
+	for i in kinds.size():
+		if kinds[i] == 0:
+			_rocks.append(_mesh("molten_rock", looks["molten_rock"]))
+			continue
+		bits.set_instance_transform(n, Transform3D.IDENTITY)
+		# Alpha: 1 is lit by the sun, 0 shines by itself.
+		bits.set_instance_color(n, [Color(1.0, 0.55, 0.16, 0.0), Color(1.0, 0.80, 0.28, 0.0), Color(0.30, 0.21, 0.29, 1.0)][kinds[i] - 1])
+		bits.set_instance_custom_data(n, Color(i, 0, 0, 0))
+		n += 1
+	_embers = ShaderMaterial.new()
+	_embers.shader = preload("res://scripts/view/embers.gdshader")
+	_embers.set_shader_parameter("motion", ImageTexture.create_from_image(_motion))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = bits
+	node.material_override = _embers
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.custom_aabb = AABB(Vector3(-20, -4, -20), Vector3(100, 20, 100))       # the shader moves them, so they are never left out
+	add_child(node)
+
+func _fly(t: float) -> void:
+	var k := fposmod(t / LOOP, 1.0)
+	_embers.set_shader_parameter("moment", k)
+	var steps := _motion.get_width()
+	var col := int(k * steps)
+	for i in _rocks.size():
+		var p := _motion.get_pixel(col, i)
+		var q := _motion.get_pixel((col + 1) % steps, i)
+		if absf(p.r - q.r) + absf(p.b - q.b) < 1.0: p = p.lerp(q, k * steps - col)
+		_rocks[i].visible = p.a > 0.02
+		_rocks[i].transform = Transform3D(Basis.from_euler(Vector3(t * 2.1 + i, t * 1.3, 0)).scaled(Vector3.ONE * maxf(p.a, 0.01)), Vector3(p.r, p.g, p.b))
 
 func _hazard(h: Hazard) -> void:
 	var node := Node3D.new()
@@ -139,6 +212,7 @@ func _hazard(h: Hazard) -> void:
 	_warn.append(w)
 
 func animate(t: float) -> void:
+	if _embers: _fly(t)
 	for k in _bars.size(): _bars[k].position.z = 30.0 + fposmod(t * Arena.BELT_SPEED, 1.0) * (1 - 2 * k)
 	for i in _mov.size():
 		if not _mov[i]: continue

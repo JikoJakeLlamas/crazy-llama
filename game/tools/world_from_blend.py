@@ -1,14 +1,12 @@
 """Step 1 of 2: reads Crazy_Llama_Arenas_and_Objects.blend (never saves it) and writes raw meshes.
+With Crazy_Llama_Lava_Island_Animated.blend it writes only the lava arena, with its surroundings and their motion.
 blender --background --factory-startup --disable-autoexec FILE.blend --python world_from_blend.py -- OUTPUT_FOLDER
 Step 2 is make_world.gd."""
-import bpy, os, struct, sys
+import bpy, json, os, struct, sys
 from mathutils import Matrix, Vector
 
 OUT = sys.argv[sys.argv.index("--") + 1]
 ARENAS = ["Factory Madness", "Crazy Playground", "Lava Island", "Frozen Kingdom", "Wild Jungle"]     # game order
-ITEMS = ["hammer", "rocket_launcher", "tnt", "bowling_ball", "frying_pan", "rock", "wooden_crate", "tire", "barrel", "giant_ball", "freeze_bomb", "stun_bomb",
-         "sticky_slime", "banana_peel", "tornado_bomb", "poop", "stink_bomb", "spring_boxing_glove", "water_balloon", "fake_item_box", "healing_potion", "speed_boost",
-         "shield", "team_healing_bomb", "invincibility"]
 PLAIN, ICE, LAVA, GLOW = 0, 1, 2, 3
 
 def srgb(c):
@@ -31,7 +29,7 @@ def islands(me):
 
 class Group:
     def __init__(self): self.v, self.t, self.seen = [], [], {}
-    def add(self, o, mat, keep=None, down=False, lava=False):
+    def add(self, o, mat, keep=None, down=False, lava=False, glow=False):
         me = o.data
         me.calc_loop_triangles()
         looks = []
@@ -39,7 +37,7 @@ class Group:
             node = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
             kind = PLAIN
             if m.name == "Lava" and lava: kind = LAVA
-            elif node.inputs["Emission Strength"].default_value > 0.5: kind = GLOW
+            elif glow or node.inputs["Emission Strength"].default_value > 0.5: kind = GLOW
             elif m.name == "Ice" and "slippery" in o.name: kind = ICE
             looks.append((*srgb(node.inputs["Base Color"].default_value), float(kind)))
         turn = mat.to_3x3().inverted().transposed()
@@ -128,16 +126,93 @@ def arena(index, title):
     spots = [world(o).translation for o in s.objects if o.type == "EMPTY" and o.name.startswith("SPAWN_ITEM")]
     print("SPOTS", index, [(round(p.x + 30), round(30 - p.y)) for p in spots if p.z < 1])
 
-log = open(os.path.join(OUT, "log.txt"), "w")
+def textured(name, o, mat, uv=True):
+    """Position, normal and place in the picture of every corner, for what has a material of its own."""
+    me = o.data
+    me.calc_loop_triangles()
+    turn = mat.to_3x3().inverted().transposed()
+    layer = me.uv_layers.active.data if uv else None
+    seen, v, t = {}, [], []
+    for tri in me.loop_triangles:
+        one = []
+        for loop, vi in zip(tri.loops, tri.vertices):
+            p, n = mat @ me.vertices[vi].co, (turn @ me.corner_normals[loop].vector).normalized()
+            q = layer[loop].uv if uv else (0, 0)
+            key = (vi, round(q[0], 5), round(q[1], 5), round(n.x, 1), round(n.y, 1), round(n.z, 1))
+            if key not in seen:
+                seen[key] = len(v)
+                v.append((p.x, p.z, -p.y, n.x, n.z, -n.y, q[0], 1 - q[1]))
+            one.append(seen[key])
+        t += [one[0], one[2], one[1]]
+    with open(os.path.join(OUT, name + ".tex"), "wb") as f:
+        f.write(struct.pack("<II", len(v), len(t)))
+        for q in v: f.write(struct.pack("<8f", *q))
+        f.write(struct.pack("<%dI" % len(t), *t))
+    print(name, len(v), "vertices", len(t) // 3, "triangles")
+
+STEPS = 48              # samples of the four seconds after which every motion starts again
+
+def lava_island(s):
+    to_corner = Matrix.Translation((30, -30, 0))
+    floor, solid, parts = Group(), Group(), {"tile": Group(), "raft": Group()}
+    done, rocks, bits, places, falls = set(), [], [], [], 0
+    for o in s.objects:
+        if o.type != "MESH": continue
+        name = o.name.split(".")[0]
+        at = to_corner @ world(o)
+        if name.startswith(("STATIC_Ground", "STATIC_OneMeter", "STATIC_Team", "ZONE", "Decorative")): floor.add(o, at)
+        elif name.startswith(("Sinking hazard", "Tiny glowing")): floor.add(o, at, glow=True)
+        elif name.startswith("STATIC"): solid.add(o, at)
+        elif name.endswith("cracked_tile") or name.startswith("Moving"):
+            key = "raft" if name.startswith("Moving") else "tile"
+            if key not in done: parts[key].add(o, Matrix.Identity(4))
+            done.add(key)
+        elif name.startswith("Molten trench"): textured("a2_trench_%d" % (o.name != name), o, at, False)
+        elif name.startswith("Animated lava waterfall"):
+            textured("a2_fall_%d" % falls, o, at)
+            falls += 1
+        elif name.startswith("Meshy"):
+            kind = o["asset_id"]
+            if kind not in done:
+                done.add(kind)
+                textured("a2_" + kind, o, Matrix.Identity(4))
+                im = next(n.image for n in o.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").copy()
+                size = 1024 if kind == "volcanic_cliff" else 512
+                if im.size[0] != size: im.scale(size, size)
+                im.filepath_raw = os.path.join(OUT, "a2_%s.png" % kind)
+                im.file_format = "PNG"
+                im.save()
+            # Blender's axes to those of the game: x, z, -y.
+            m = at
+            places.append([kind] + [round(x, 4) for x in (m[0][0], m[2][0], -m[1][0], m[0][2], m[2][2], -m[1][2], -m[0][1], -m[2][1], m[1][1], m[0][3], m[2][3], -m[1][3])])
+        elif name.startswith("Flying"): rocks.append(o)
+        elif name.startswith(("Floating ember", "Geyser lava", "Lava splash", "Volcanic smoke")): bits.append(o)
+        else: print("left out:", o.name)
+    floor.save("a2_floor")
+    solid.save("a2_solid")
+    for k, g in parts.items(): g.save("a2_part_%s" % k)
+    # Every small thing that flies: where it is and how large, one row each. Rocks first.
+    size = lambda o: 1.0 if o in rocks else max(max(b[i] for b in o.bound_box) - min(b[i] for b in o.bound_box) for i in range(3))
+    rows = [[] for _ in rocks + bits]
+    for k in range(STEPS):
+        s.frame_set(1 + k * 96 // STEPS)
+        for row, o in zip(rows, rocks + bits):
+            m = o.matrix_world
+            row.append((m[0][3] + 30, m[2][3], 30 - m[1][3], m.to_scale()[0] * size(o)))
+    with open(os.path.join(OUT, "a2_motion.bin"), "wb") as f:
+        for row in rows:
+            for q in row: f.write(struct.pack("<4f", *q))
+    kinds = [{"Fly": 0, "Flo": 1, "Gey": 2, "Lav": 2, "Vol": 3}[o.name[:3]] for o in rocks + bits]
+    with open(os.path.join(OUT, "a2_scenery.json"), "w") as f: json.dump({"places": places, "steps": STEPS, "kinds": kinds, "falls": falls}, f)
+    print("places", len(places), "flying", len(kinds))
+
+log = open(os.path.join(OUT, "log.txt"), "w", buffering=1)
 sys.stdout = log
 try:
-    for i, n in enumerate(ARENAS): arena(i, n)
-    for i, n in enumerate(ITEMS):
-        g = Group()
-        for o in bpy.data.collections["ITEM_" + n].objects:
-            if o.type == "MESH": g.add(o, world(o), down=True)
-        g.save("i%02d" % (i + 1))
-        print("  size", n, [(round(min(v[k] for v in g.v), 2), round(max(v[k] for v in g.v), 2)) for k in range(3)])
+    island = next((s for s in bpy.data.scenes if "Lava Island - Animated" in s.name), None)
+    if island: lava_island(island)
+    else:
+        for i, n in enumerate(ARENAS): arena(i, n)
     print("DONE")
 except Exception:
     import traceback

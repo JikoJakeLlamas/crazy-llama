@@ -126,6 +126,10 @@ func _lights() -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.85, 0.9, 1.0)
 	e.ambient_light_energy = 0.36
+	if arena.index == 2 and q == 0:
+		# Without shadows the sun is added before the colours are encoded, which comes out darker. The dark floor cannot spare that.
+		sun.light_energy *= 2.1
+		e.ambient_light_energy *= 2.1
 	_env.environment = e
 	add_child(_env)
 

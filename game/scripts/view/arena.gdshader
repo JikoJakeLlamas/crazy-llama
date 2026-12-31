@@ -3,6 +3,7 @@ render_mode diffuse_lambert, specular_schlick_ggx;
 // One material for the whole arena. COLOR.a says what it is: 0 plain, 1/8 ice, 2/8 lava, 3/8 glowing.
 uniform bool can_fade = false;
 uniform float tone = 0.88;
+uniform bool molten = false;       // the lava arena: its two channels light the floor around them
 global uniform vec3 focus_pos;
 varying vec3 wp;
 
@@ -41,6 +42,10 @@ void fragment() {
 		float along = dot(q, d);
 		float off = length(q - d * along);
 		if (along < l - 0.6 && wp.y > focus_pos.y + 0.55 && mix(0.12, 1.0, smoothstep(2.2, 3.4, off)) < bayer(FRAGCOORD.xy)) discard;
+	}
+	if (molten && kind < 0.5) {
+		vec2 away = max(abs(vec2(wp.x - 30.0, abs(wp.z - 30.0) - 11.5)) - vec2(4.0, 8.5), 0.0);
+		EMISSION = vec3(0.42, 0.12, 0.02) * exp(-length(away) * 0.75) * smoothstep(3.0, 0.0, wp.y) * (0.9 + 0.1 * sin(TIME * 1.3 + wp.z * 0.3));
 	}
 	ALBEDO = col * tone;
 }
