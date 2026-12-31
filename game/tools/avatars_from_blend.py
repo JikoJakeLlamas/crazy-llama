@@ -61,6 +61,9 @@ NOSES = {"m": {"at": (-0.004, 1.197), "half": (0.041, 0.040), "styles": [
 # Where the eyebrows of the files run (x, z). They are cut out.
 OLD_BROWS = {"m": [[(-0.1325, 1.293), (-0.105, 1.304), (-0.035, 1.262)], [(0.0225, 1.262), (0.092, 1.304), (0.1275, 1.289)]],
              "f": [[(-0.1475, 1.415), (-0.125, 1.4265), (-0.0825, 1.41), (-0.0375, 1.3775)], [(0.0175, 1.386), (0.043, 1.421), (0.065, 1.450), (0.10, 1.455), (0.129, 1.434)]]}
+# Where short hair ends on the head, all the way round: degrees from the front, height. Used for the layer below every hairdo.
+HAIRLINE = {"m": [(0, 1.415), (40, 1.400), (60, 1.350), (69, 1.290), (75, 1.215), (80, 1.200), (87, 1.203), (94, 1.192), (106, 1.170), (130, 1.155), (155, 1.143), (180, 1.138)],
+            "f": [(0, 1.545), (40, 1.520), (57, 1.455), (65, 1.395), (73, 1.362), (84, 1.362), (93, 1.345), (106, 1.305), (130, 1.278), (155, 1.262), (180, 1.255)]}
 STRIP = 256             # rows below the original texture for the new parts
 
 def world(o):
@@ -99,17 +102,19 @@ def save_png(a, path):
     im.save()
     bpy.data.images.remove(im)
 
-def flat_texel(maps, wanted):
-    """UV of an even patch whose colour is closest to the wanted one in every map."""
-    b = 16
-    n = maps[0].shape[0] // b
-    err = np.zeros((n, n))
-    for m, w in zip(maps, wanted):
-        q = m.reshape(n, b, n, b, 3).astype(np.float32) / 255
-        err += ((q.mean((1, 3)) - np.array(w)) ** 2).sum(-1) + 4 * q.std((1, 3)).sum(-1) ** 2
-    y, x = np.unravel_index(err.argmin(), err.shape)
-    print("texel", x, y, "error", round(float(err.min()), 4), "colour", [m[y * b + 8, x * b + 8].tolist() for m in maps], "wanted", [[round(v * 255) for v in w] for w in wanted])
-    return ((x + 0.5) / n, (y + 0.5) / n)
+def hair_patch(tex, size=56, good=0.12):
+    """An even piece of hair in the texture, as x, y, size (0..1): close to the usual colour, without the dark gaps between locks."""
+    t = tex.astype(np.float32) / 255
+    usual = np.median(t.reshape(-1, 3)[t.reshape(-1, 3).sum(1) > 0.24], 0)
+    best = (9.0, 0, 0)
+    for y in range(0, 512 - size, 8):
+        for x in range(0, 512 - size, 8):
+            q = t[y:y + size, x:x + size].reshape(-1, 3)
+            err = np.abs(q.mean(0) - usual * 0.92).sum() + 1.5 * q.std(0).sum() + 2.0 * float((q.sum(1) < usual.sum() * 0.5).mean())
+            if err < best[0]: best = (err, x, y)
+    if best[0] > good and size > 24: return hair_patch(tex, size - 16, good)
+    print("hair patch", size, best, "usual", (usual * 255).astype(int).tolist())
+    return ((best[1] + 2) / 512, (best[2] + 2) / 512, (size - 4) / 512)
 
 def atlas(uv):
     """From the original texture to the one with the strip below it."""
@@ -162,7 +167,7 @@ class Face:
         self.c = Vector((0.0, tip + 0.165, zmid))
         self.lines = OLD_BROWS[g]
         self.tree = BVHTree.FromPolygons([Vector(q) for q in self.p], self.tris)
-        for step in (lambda: self.solve(guides), self.cut, self.crumbs, self.repaint):
+        for step in (lambda: self.solve(guides), self.cut, self.crumbs, self.refit, self.tint, self.repaint):
             start = time.time()
             step()
             print("   ", round(time.time() - start, 1), "s")
@@ -271,7 +276,8 @@ class Face:
 
     def sample(self, field, d):
         u, v = self.cell(d)
-        u, v = min(max(u, 0), self.NU - 1.001), min(max(v, 0), self.NV - 1.001)
+        h, w = field.shape[:2]
+        u, v = min(max(u / (self.NU - 1), 0), 1) * (w - 1.001), min(max(v / (self.NV - 1), 0), 1) * (h - 1.001)
         i, j = int(u), int(v)
         a, b = u - i, v - j
         return (field[j, i] * (1 - a) + field[j, i + 1] * a) * (1 - b) + (field[j + 1, i] * (1 - a) + field[j + 1, i + 1] * a) * b
@@ -314,7 +320,7 @@ class Face:
             elif depth < -0.03: pass                                                  # inside the head
             elif self.in_nose(x, z, 1.22) and not eye and not self.in_mouth(x, z, 1.18): gone = True
             elif brow < 0.021 and (dark >= 4 or depth > 0.0035) and (not self.in_eye(x, z, 0.98) or depth > 0.004): gone = True
-            elif self.g == "m" and eye and (z > 1.26 or not dark) and not self.in_eye(x, z, 1.0): gone = True
+            elif self.g == "m" and eye and (z > (1.244 if abs(x) < 0.055 else 1.26) or not dark) and not self.in_eye(x, z, 1.0): gone = True
             elif self.g == "m" and not eye and not mouth:
                 # The whole forehead, and the skin between and around the eyes.
                 if c[1] < -0.12 and (z > 1.285 or (z > 1.2 and abs(x) < 0.05) or (z > 1.268 and not self.in_eye(x, z, 1.25))): gone = True
@@ -325,6 +331,16 @@ class Face:
                 old_brow = brow < (0.021 if abs(x) < 0.04 else 0.032) and depth < 0.05 and 0.011 < abs(x) < 0.128
                 if dark >= 4 and not outside and not eye and not old_brow or outside and dark >= 4: self.hair.add(i)
             elif dark and not mouth and z > 1.1 and (brow < 0.026 if self.g == "f" else True): self.dirty.add(i)
+
+    def tuck(self, p):
+        """Corners of kept triangles that reach under the new nose are pushed in behind it."""
+        p = p.copy()
+        for k, q in enumerate(p):
+            if q[1] > self.c.y - 0.05 or not self.in_nose(q[0], q[2], 0.95) or self.in_mouth(q[0], q[2], 1.0): continue
+            d = Vector(q) - self.c
+            r = float(self.sample(self.r, d.normalized())) - 0.006
+            if d.length > r: p[k] = self.c + d.normalized() * r
+        return p
 
     def crumbs(self):
         """Scraps of hair that hung on to an eyebrow are cut out with it."""
@@ -342,6 +358,57 @@ class Face:
         small = [i for g in size.values() if len(g) < 40 for i in g]
         self.hair -= set(small)
         print("pieces of hair", sorted(map(len, size.values()))[-12:], "crumbs", len(small))
+
+    def refit(self):
+        """Forehead and temples of the man continue the skin that stays without a step."""
+        if self.g != "m": return
+        kept = [i for i in range(len(self.tris)) if i not in self.dropped]
+        tree = BVHTree.FromPolygons([Vector(q) for q in self.p], [self.tris[i] for i in kept])
+        r, w = self.r.copy(), np.full(self.r.shape, 0.01)
+        for j in range(self.NV):
+            for i in range(self.NU):
+                d = self.direction(*self.angles(i, j))
+                for at, t, q in self.hits(tree, d):
+                    if abs(at - self.r[j, i]) > 0.012 or self.in_eye(q.x, q.z, 1.1) or self.in_mouth(q.x, q.z, 1.3): continue
+                    if self.is_skin(self.texel(self.colour_at(kept[t], q))): r[j, i], w[j, i] = at, 2.0
+        new = relax(r[..., None], w[..., None], 1.0, 0.0)[:, :, 0]
+        print("refit", int((w > 1).sum()), "largest change", float(np.abs(new - self.r).max().round(4)))
+        high = np.array([[(self.c + self.direction(*self.angles(i, j)) * float(self.r[j, i])).z for i in range(self.NU)] for j in range(self.NV)])
+        share = smooth(1.245, 1.272, high)          # the surroundings of the eyes stay as they are
+        self.r = self.r * (1 - share) + new * share
+
+    def tint(self):
+        """The colour of the shell once more, twice as fine and only from the skin that stays: no edge may show between them."""
+        n = 121
+        kept = [i for i in range(len(self.tris)) if i not in self.dropped]
+        tree = BVHTree.FromPolygons([Vector(q) for q in self.p], [self.tris[i] for i in kept])
+        col, w = np.zeros((n, n, 3 * len(self.skins))), np.full((n, n, 1), 0.004)
+        above = []
+        for j in range(n):
+            for i in range(n):
+                d = self.direction(*self.angles(i / (n - 1) * (self.NU - 1), j / (n - 1) * (self.NV - 1)))
+                col[j, i] = self.sample(self.col, d)
+                if self.g == "m" and (self.c + d * 0.17).z > 1.245:      # painted with the shadows of the old hair
+                    above.append((j, i))
+                    continue
+                r = float(self.sample(self.r, d))
+                for at, t, q in reversed(self.hits(tree, d)):
+                    if at > r + 0.02: continue
+                    if at < r - 0.012 or self.in_eye(q.x, q.z, 1.02) or self.in_mouth(q.x, q.z, 1.25): break
+                    uv = self.colour_at(kept[t], q)
+                    c = self.texel(uv)
+                    high = q.z > self.f["eyes"][0][1]
+                    if c[0] - c[2] < 25 or c.sum() < (400 if self.g == "f" else 545 if high else 520) or (self.g == "m" and high and c[1] < 165): break
+                    col[j, i] = np.concatenate([self.texel(uv, m) for m in range(len(self.skins))])
+                    w[j, i] = 1
+                    break
+        if above:                   # the same skin as the cheeks
+            plain = np.median(col[w[:, :, 0] == 1], axis=0)
+            print("forehead", plain.astype(int).tolist())
+            plain = plain * np.tile([0.98, 0.925, 0.90], len(self.skins))      # it faces the light, which would bleach it
+            for k in above: col[k], w[k] = plain, 0.03
+        self.col = relax(col, w, 0.15 if self.g == "f" else 2.0, 0.05)
+        print("tint", int((w == 1).sum()), "of", n * n)
 
     def repaint(self):
         """Dark specks left on the kept triangles take the colour of the shell."""
@@ -376,7 +443,7 @@ class Face:
         """The cleaned texture, with a strip below: the colours of the shell on the left, eyebrow hair on the right."""
         rng = np.random.default_rng(3)
         res = []
-        U, V = np.meshgrid(np.linspace(0, self.NU - 1.001, 512), np.linspace(0, self.NV - 1.001, STRIP))
+        U, V = np.meshgrid(np.linspace(0, self.col.shape[1] - 1.001, 512), np.linspace(0, self.col.shape[0] - 1.001, STRIP))
         i, j = U.astype(int), V.astype(int)
         a, b = (U - i)[..., None], (V - j)[..., None]
         shell = (self.col[j, i] * (1 - a) + self.col[j, i + 1] * a) * (1 - b) + (self.col[j + 1, i] * (1 - a) + self.col[j + 1, i + 1] * a) * b
@@ -408,7 +475,7 @@ class Face:
         c = (few[j, i] * (1 - a) + few[j, i + 1] * a) * (1 - b) + (few[j + 1, i] * (1 - a) + few[j + 1, i + 1] * a) * b
         x, z = (X / (k - 1) * 260 - 128) / 120, (Z / (k - 1) * 242 - 122) / 114
         rosy = np.exp(-((x / 0.36) ** 2 + ((z - 0.03) / 0.30) ** 2))[..., None]
-        below = np.exp(-((x / 0.34) ** 2 + ((z + 0.36) / 0.10) ** 2))[..., None]
+        below = np.exp(-((x / 0.34) ** 2 + ((z + 0.36) / (0.10 if self.g == "m" else 0.17)) ** 2))[..., None] * (1.0 if self.g == "m" else 0.6)
         return c * (1 - rosy * np.array([0.02, 0.13, 0.15])) * (1 - below * np.array([0.16, 0.27, 0.29]))
 
     def shell_uv(self, d):
@@ -471,7 +538,7 @@ class Face:
                 scalp = [h[-1][0] for h in (self.hits(t, d) for t in trees) if h]
                 skin = [at for at, _, q in self.hits(body, d) if q.z < 1.10 and at < 0.26]        # below the ears
                 if scalp and (self.c + d * scalp[0]).z > 1.15: r[j, i], w[j, i] = max(scalp) - 0.004, 1
-                elif skin: r[j, i], w[j, i] = skin[-1] - 0.001, 2
+                elif skin: r[j, i], w[j, i] = skin[-1] + 0.002, 2
         r = relax(r, w, 0.3, 0.05)[:, :, 0]
         # The nape curves in under the head and ends inside the neck.
         for j in range(nv):
@@ -488,8 +555,103 @@ class Face:
             for i in range(nu - 1):
                 k = j * nu + i
                 tri += [(k, k + 1, k + nu + 1), (k, k + nu + 1, k + nu)]
+        self.nape = BVHTree.FromPolygons([Vector(q) for q in v], tri)
         print("   skull", len(v), "vertices, radius", r.min().round(3), r.max().round(3), "known", int((w > 0).sum()))
         return v, turned(v, tri), uv, tri
+
+    def round_head(self, guide):
+        """How far out hair lies on the head in every direction, ears left out. guide: the short hair of the file."""
+        nu, nv, wide, low, high = 65, 33, math.pi + 0.5, math.radians(-46), math.radians(89)
+        g = BVHTree.FromPolygons([world(guide) @ v.co for v in guide.data.vertices], [tuple(p.vertices) for p in guide.data.polygons])
+        body = getattr(self, "nape", None) or self.tree
+        v, _, _, tri = self.shell()
+        kept = [t for i, t in enumerate(self.tris) if i not in self.dropped]
+        self.solid = [BVHTree.FromPolygons([Vector(q) for q in v], tri), BVHTree.FromPolygons([Vector(q) for q in self.p], kept)]
+        if body is not self.tree: self.solid.append(body)
+        r, w = np.zeros((nv, nu, 1)), np.zeros((nv, nu, 1))
+        for j in range(nv):
+            for i in range(nu):
+                th, ph = (i / (nu - 1) * 2 - 1) * wide, low + j / (nv - 1) * (high - low)
+                d = self.direction(th, ph)
+                turn = abs((th + math.pi) % (2 * math.pi) - math.pi)
+                h = self.hits(g, d)
+                if turn < math.radians(72) and ph < self.HIGH and ph > self.LOW: r[j, i], w[j, i] = float(self.sample(self.r, d)) + 0.0025, 2
+                elif h: r[j, i], w[j, i] = h[-1][0], 1
+                elif turn > math.radians(128):
+                    h = self.hits(body, d)
+                    if h: r[j, i], w[j, i] = h[-1][0] + 0.003, 1
+        field = relax(r, w, 0.3, 0.05)[:, :, 0]
+        def at(d):
+            th, ph = math.atan2(d.x, -d.y), math.asin(max(-1, min(1, d.z)))
+            u, v = (th / wide + 1) / 2 * (nu - 1), min(max((ph - low) / (high - low), 0), 1) * (nv - 1.001)
+            i, j = int(u), int(v)
+            a, b = u - i, v - j
+            return float((field[j, i] * (1 - a) + field[j, i + 1] * a) * (1 - b) + (field[j + 1, i] * (1 - a) + field[j + 1, i + 1] * a) * b)
+        self.head = at
+
+    def under_hair(self, patch):
+        if not hasattr(self, "short"): self.short = self.short_hair()
+        v, n, uv, tri = self.short
+        return v.copy(), n, [(patch[0] + patch[2] * x, patch[1] + patch[2] * y) for x, y in uv], tri
+
+    def short_hair(self):
+        """Short hair on the whole skull, in one piece, so that no skin shines through the locks. Its edge is a hairline with
+        small tufts at the neck."""
+        turns = [-180 + 4 * k for k in range(20)] + [-100 + 200 / 22 * k for k in range(22)] + [100 + 4 * k for k in range(21)]
+        line = HAIRLINE[self.g]
+        rows = 9
+        v, uv, tri = [], [], []
+        for i, deg in enumerate(turns):
+            z = float(np.interp(abs(deg), [p[0] for p in line], [p[1] for p in line]))
+            if abs(deg) >= 100: z -= 0.015 * abs(((deg + 4) / 24) % 1 * 2 - 1) ** 1.3 * (1 + 0.35 * math.sin(deg * 0.7)) - 0.006
+            th = math.radians(deg)
+            a, b = math.radians(-46), math.radians(88)
+            for _ in range(24):
+                m = (a + b) / 2
+                d = self.direction(th, m)
+                if self.c.z + d.z * self.head(d) < z: a = m
+                else: b = m
+            for j in range(rows + 1):
+                # The first row tucks the edge into the skin.
+                ph = a if j < 2 else a + (math.radians(90) - a) * ((j - 1) / (rows - 1)) ** 0.9
+                d = self.direction(th, ph)
+                v.append(list(self.c + d * (self.head(d) - (0.007 if j == 0 else 0.0))))
+                across = abs((i / 7) % 2 - 1)
+                uv.append((across, min(1, max(0, j - 1) / (rows - 1))))
+        for i in range(len(turns) - 1):
+            for j in range(rows):
+                k = i * (rows + 1) + j
+                tri += [(k, k + rows + 1, k + rows + 2), (k, k + rows + 2, k + 1)]
+        v = np.array(v)
+        # Flat triangles cut the corners of a round head: lift them until no skin comes through.
+        for _ in range(6):
+            lift = np.zeros(len(v))
+            for t in tri:
+                if t[0] % (rows + 1) == 0: continue            # the tucked edge
+                for w in ((1, 0, 0), (0.5, 0.5, 0), (0, 0.5, 0.5), (0.5, 0, 0.5), (0.34, 0.33, 0.33)):
+                    q = Vector(w[0] * v[t[0]] + w[1] * v[t[1]] + w[2] * v[t[2]]) - self.c
+                    d = q.normalized()
+                    skin = [at for tree in self.solid for at, _, _ in self.hits(tree, d) if at < self.head(d) + 0.012]
+                    if skin and max(skin) + 0.0015 > q.length:
+                        for k, share in zip(t, w):
+                            if share > 0: lift[k] = max(lift[k], max(skin) + 0.0018 - q.length)
+            if lift.max() < 1e-4: break
+            for k in np.nonzero(lift)[0]:
+                d = Vector(v[k]) - self.c
+                v[k] = list(self.c + d * (1 + lift[k] / d.length))
+        return v, turned(v, tri), uv, tri
+
+    def lay(self, v):
+        """Locks that cut a little into the face or head are laid on top of it."""
+        out = v.copy()
+        for k, q in enumerate(v):
+            d = Vector(q) - self.c
+            l = d.length
+            d.normalize()
+            if d.z < -0.7 or (q[1] < self.c.y and self.in_eye(q[0], q[2], 1.05)): continue
+            over = l - self.head(d)
+            if -0.02 < over < 0.002: out[k] = self.c + d * (l - over + 0.001 + 0.001 * (over + 0.02) / 0.022)
+        return out
 
     def nose(self):
         n = NOSES[self.g]
@@ -524,7 +686,7 @@ class Face:
         (cx, cz), e = self.f["eyes"][0 if side < 0 else 1], self.f["eye"]
         path = []
         for k in range(7):
-            a = math.radians(-8 + k * 20.5)                 # from the outer corner over the top
+            a = math.radians(-8 + k * 17.0)                 # from the outer corner over the top
             path.append((side * cx + math.cos(a) * e[0] * 0.92, cz + math.sin(a) * e[1] * 0.88, (.005, .0095, .0105, .0095, .008, .006, .002)[k]))
         shapes, uv, tri = self.brows(-side, {"lift": 0.0, "bulge": 0.0025, "sink": -0.0008, "styles": [path]}, side)
         return shapes, [(q[0], 7 / (1024 + STRIP)) for q in uv], tri
@@ -596,6 +758,7 @@ class Part:
         co = np.empty(nv * 3)
         (me.shape_keys.key_blocks[0].data if me.shape_keys else me.vertices).foreach_get("co", co)
         p = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        if self.face: p = self.face.tuck(p)
         # weights: 28 bones become 15
         w = np.zeros((nv, 16))
         full = {}                                          # original weight of what bends down with the arms
@@ -781,15 +944,16 @@ def main(g):
             part.add_face((brow, scalp) if name == "m_base" else ())
             part.save(name, origin)
         for i, t in enumerate(face.textures()): save_png(t, os.path.join(OUT, "m_skin%d.png" % i))
-        # The back of the scalp belongs to the hair, as a short cut that reaches the neck.
-        cropped = lambda p, i: p[:, 1].mean() > -0.105 and p[:, 2].mean() > 1.165
+        face.round_head(scalp)
     else:
         base = Part()
         base.face = Face(obj["Female_Standard_Base"], g, skins)
         base.add(obj["Female_Standard_Base"], g, bend, drop=lambda p, i: i in base.face.dropped)
         base.add_face()
         base.save("f_base", origin)
-        for i, t in enumerate(base.face.textures()): save_png(t, os.path.join(OUT, "f_skin%d.png" % i))
+        face = base.face
+        for i, t in enumerate(face.textures()): save_png(t, os.path.join(OUT, "f_skin%d.png" % i))
+        face.round_head(next(o for o in obj if o.name.startswith("Hair_Underlayer")))
     if os.environ.get("BODY_ONLY"): return
     for o in sorted((o for o in obj if re.match(r"Hair_\d\d_", o.name)), key=lambda o: o.name):
         i = int(o.name[5:7])
@@ -798,10 +962,11 @@ def main(g):
         save_png(tex, os.path.join(OUT, "%s_hair%02d.png" % (g, i)))
         h = Part()
         h.add(o, g, bend)
-        lit = tex.reshape(-1, 3)[tex.reshape(-1, 3).sum(1) > 60]
-        for u in obj:
-            if u.name.startswith("Hair_Underlayer"): h.add(u, g, bend, uv_point=flat_texel([tex], [np.median(lit, 0) / 255 * 0.7]))
-        if g == "m": h.add(scalp, g, bend, uv_point=flat_texel([tex], [np.median(lit, 0) / 255 * 0.85]), drop=lambda p, i: not cropped(p, i))
+        h.v[-1] = face.lay(h.v[-1])
+        v, n, uv, tri = face.under_hair(hair_patch(tex))
+        w = np.zeros((len(v), 16))
+        w[:, HEAD] = 1
+        h.add_new(v, n, uv, w, tri)
         h.save("%s_hair%02d" % (g, i), origin)
         bpy.data.images.remove(image)
 

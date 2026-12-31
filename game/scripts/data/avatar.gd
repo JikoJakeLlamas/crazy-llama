@@ -64,15 +64,18 @@ static func body_name(code: int) -> String:
 static func rest(code: int) -> PackedVector3Array:
 	return part(body_name(code), false).rest
 
-static func material(texture: String) -> StandardMaterial3D:
-	if not _materials.has(texture):
+## `clean` skin takes no shadows: in a close-up those of single locks look like stains on the face.
+static func material(texture: String, clean := false) -> StandardMaterial3D:
+	var key := texture + ("+" if clean else "")
+	if not _materials.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_texture = load("res://avatars/%s.png" % texture)
-		m.albedo_color = Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
+		m.albedo_color = Color(0.8, 0.78, 0.81) if clean else Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
 		m.roughness = 0.75
 		m.metallic_specular = 0.25
-		_materials[texture] = m
-	return _materials[texture]
+		m.disable_receive_shadows = clean
+		_materials[key] = m
+	return _materials[key]
 
 ## Body and hair as one mesh with the chosen shapes worked in. `fine` is the full model for close-ups.
 static func mesh(code: int, fine := false) -> ArrayMesh:
@@ -81,7 +84,7 @@ static func mesh(code: int, fine := false) -> ArrayMesh:
 	if _meshes.size() > 80: _meshes.clear()
 	var g := "f" if pick(code, GENDER) == 1 else "m"
 	var m := ArrayMesh.new()
-	_surface(m, part(body_name(code), fine), code, material("%s_skin%d" % [g, pick(code, SKIN)]))
+	_surface(m, part(body_name(code), fine), code, material("%s_skin%d" % [g, pick(code, SKIN)], fine))
 	var hair := pick(code, HAIR)
 	if hair > 0: _surface(m, part("%s_hair%02d" % [g, hair], fine), 0, material("%s_hair%02d" % [g, hair]))
 	_meshes[key] = m

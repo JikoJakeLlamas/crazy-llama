@@ -72,7 +72,7 @@ The Blender files are only read, never saved. The converter needs the same objec
 2. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_avatars.gd -- C:/some/empty/folder`
 3. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game --import`
 
-The eyebrows and noses in the files hardly differ from each other, so the converter cuts them out and builds its own: change their shapes in `BROWS` and `NOSES` at the top of `avatars_from_blend.py`.
+The eyebrows and noses in the files hardly differ from each other, so the converter cuts them out and builds its own: change their shapes in `BROWS` and `NOSES`, and the edge of the short hair below every hairdo in `HAIRLINE`, at the top of `avatars_from_blend.py`.
 
 With the Microsoft Store version of Blender, use `blender-launcher.exe`; messages go to `m_log.txt` and `f_log.txt` in the folder.
 A look is one number, see `game/scripts/data/avatar.gd`: names of the choices, how they are packed, and how the mesh is put together.
@@ -121,7 +121,7 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 ## Known issues
 
 - Everyone wears the same clothes, because each file holds one outfit. Teams differ by ring, name and health bar colour.
-- The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head. Very close up, small uneven spots remain around the eyes of both characters.
+- The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head. Very close up, faint uneven spots remain on the eyelids.
 - **Placeholder art:** the approved icon and a llama model were not supplied. The llama, `icon.png` and `icon_fg.png` are stand-ins.
 - Not yet run on any phone, iPhone, real hotspot or internet server. Frame rate, heat and touch feel there are unknown.
 - The Docker and systemd files have not been run.
