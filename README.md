@@ -15,6 +15,14 @@ The llama, scenery outside the walls, effects, animations, voices, tunes and mos
 | Android test build | `build-android.bat`, creates `build/crazy-llama-debug.apk` |
 | Open in the editor | `tools/godot/Godot_v4.8-stable_win64.exe --path game -e` |
 
+After cloning the repository, once:
+
+1. Godot is not in the repository. Get Godot 4.8 (standard, Windows 64-bit) from godotengine.org and unpack both `.exe` files into `tools/godot/`. For self-contained settings add an empty file `_sc_` there.
+2. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game --import`
+3. Only for browser and Android builds: install the export templates in the editor (Editor > Manage Export Templates), and for Android set the JDK and SDK in its settings.
+
+Builds (`build/`), Godot and signing keys are never committed, see `.gitignore`.
+
 Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, Shift dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push walks, a full push runs. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
 
 Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, roundhouse, drop kick and so on). The host picks one at random, never the same twice in a row; damage, timing and reach do not change. The poses are in `rig.gd` (`_punch`, `_kick`), the number of looks in `defs.gd` (`MOVES`). See them all with `./shots.sh <folder> moves`.
