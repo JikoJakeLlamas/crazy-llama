@@ -61,6 +61,16 @@ NOSES = {"m": {"at": (-0.004, 1.197), "half": (0.041, 0.040), "styles": [
 # Where the eyebrows of the files run (x, z). They are cut out.
 OLD_BROWS = {"m": [[(-0.1325, 1.293), (-0.105, 1.304), (-0.035, 1.262)], [(0.0225, 1.262), (0.092, 1.304), (0.1275, 1.289)]],
              "f": [[(-0.1475, 1.415), (-0.125, 1.4265), (-0.0825, 1.41), (-0.0375, 1.3775)], [(0.0175, 1.386), (0.043, 1.421), (0.065, 1.450), (0.10, 1.455), (0.129, 1.434)]]}
+# How far the male's nape may reach from the middle of the neck: height -> metres at these angles from the front.
+NAPE_TURNS = (70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180)
+NAPE = {
+    1.085: (0.000, 0.000, 0.010, 0.015, 0.025, 0.035, 0.045, 0.055, 0.062, 0.064, 0.067, 0.070),
+    1.100: (0.080, 0.070, 0.062, 0.053, 0.048, 0.048, 0.057, 0.067, 0.076, 0.082, 0.086, 0.088),
+    1.120: (0.118, 0.112, 0.106, 0.101, 0.101, 0.100, 0.102, 0.106, 0.110, 0.114, 0.117, 0.118),
+    1.140: (0.132, 0.126, 0.122, 0.121, 0.123, 0.124, 0.127, 0.131, 0.136, 0.140, 0.142, 0.143),
+    1.160: (0.142, 0.135, 0.132, 0.132, 0.134, 0.140, 0.147, 0.155, 0.160, 0.163, 0.165, 0.166),
+    1.180: (0.300,) * 12,
+}
 # Where short hair ends on the head, all the way round: degrees from the front, height. Used for the layer below every hairdo.
 HAIRLINE = {"m": [(0, 1.415), (40, 1.400), (60, 1.350), (69, 1.290), (75, 1.215), (80, 1.200), (87, 1.203), (94, 1.192), (106, 1.170), (130, 1.155), (155, 1.143), (180, 1.138)],
             "f": [(0, 1.545), (40, 1.520), (57, 1.455), (65, 1.395), (73, 1.362), (84, 1.362), (93, 1.345), (106, 1.305), (130, 1.278), (155, 1.262), (180, 1.255)]}
@@ -521,7 +531,7 @@ class Face:
 
     def skull(self, guides):
         """The back of the head, from the temples to the neck, for heads without the cap and hair they were modelled with."""
-        nu, nv, first, low, high = 29, 27, math.radians(68), math.radians(-74), math.radians(80)
+        nu, nv, first, low, high = 33, 35, math.radians(68), math.radians(-74), math.radians(80)
         kept = [t for i, t in enumerate(self.tris) if i not in self.dropped]
         body = BVHTree.FromPolygons([Vector(q) for q in self.p], kept)
         trees = [BVHTree.FromPolygons([world(o) @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]) for o in guides]
@@ -540,12 +550,21 @@ class Face:
                 if scalp and (self.c + d * scalp[0]).z > 1.15: r[j, i], w[j, i] = max(scalp) - 0.004, 1
                 elif skin: r[j, i], w[j, i] = skin[-1] + 0.002, 2
         r = relax(r, w, 0.3, 0.05)[:, :, 0]
-        # The nape curves in under the head and ends inside the neck.
+        # Under the ears the nape goes on from the jaw, curves in under the head and ends inside the neck.
         for j in range(nv):
-            down = -math.sin(ways[j][0][1])
-            if down > 0.2:
-                reach = (self.c.z - 1.085) / down
-                r[j] = -0.012 * np.log(np.exp(-r[j] / 0.012) + math.exp(-reach / 0.012))
+            for i in range(nu):
+                th, ph = ways[j][i]
+                if ph > -0.2: continue
+                turn = math.degrees(min(th, 2 * math.pi - th))
+                wide = [float(np.interp(turn, NAPE_TURNS, row)) for row in NAPE.values()]
+                a, b = 0.0, float(r[j, i])
+                inside = lambda at: at * math.cos(ph) < np.interp(self.c.z + at * math.sin(ph), list(NAPE), wide)
+                if inside(b): continue
+                for _ in range(20):
+                    m = (a + b) / 2
+                    if inside(m): a = m
+                    else: b = m
+                r[j, i] = a
         v = np.array([list(self.c + self.direction(*ways[j][i]) * float(r[j, i])) for j in range(nv) for i in range(nu)])
         # The colours of the face, mirrored to the back.
         back = lambda th: math.pi - th
@@ -809,6 +828,7 @@ class Part:
         self.near_shapes = (p, w, deltas)
         uvs = me.uv_layers.active.data if me.uv_layers and uv_point is None else None
         lookup, source = {}, []
+        self.eyes = []         # simpler eyes sink behind the red inside of the head, so every level keeps them whole
         dropped = 0
         for number, t in enumerate(me.loop_triangles):
             tuv = [tuple(uvs[l].uv) for l in t.loops] if uvs else [uv_point] * 3
@@ -828,7 +848,9 @@ class Part:
                     self.n.append(nn / max(1e-9, np.linalg.norm(nn)))
                     self.uv.append((uv[0], 1 - uv[1]))
                 row.append(lookup[key])
-            self.tri += [row[0], row[2], row[1]]          # Godot winds the other way
+            mid = p[list(t.vertices)].mean(0)
+            eye = self.face and mid[1] < self.face.c.y and self.face.in_eye(mid[0], mid[2], 1.15)
+            (self.eyes if eye else self.tri).extend([row[0], row[2], row[1]])          # Godot winds the other way
         src = np.array(source)
         self.v.append(q[src]); self.b.append(order[src]); self.w.append(top[src])
         for k, d in deltas.items():
@@ -873,6 +895,8 @@ class Part:
             k = np.full(idx.shape, 0.2)
             self.add_new(v, n, uv, blend(w), tri, {name: (blend(d), blend(dn)) for name, (d, dn) in deltas.items() if name[:4] == "Body"})
         start = len(self.tri)
+        self.tri += self.eyes
+        print("   eyes", len(self.eyes) // 3, "triangles")
         def styles(shapes, uv, tri, bone, name):
             weights = np.zeros((len(uv), 16))
             weights[:, bone] = 1

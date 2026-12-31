@@ -41,7 +41,7 @@ func _part(dir: String, id: String) -> void:
 	a[Mesh.ARRAY_TEX_UV] = p.uvs
 	a[Mesh.ARRAY_BONES] = p.bones
 	a[Mesh.ARRAY_WEIGHTS] = p.weights
-	# Nose and eyebrows are small and seen first, so every level keeps them whole.
+	# Eyes, nose and eyebrows are small and seen first, so every level keeps them whole.
 	var tail := p.indices.slice(p.indices.size() - int(head.tail))
 	a[Mesh.ARRAY_INDEX] = p.indices.slice(0, p.indices.size() - int(head.tail))
 	var im := ImporterMesh.new()
