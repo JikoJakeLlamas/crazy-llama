@@ -2,7 +2,7 @@ class_name Defs
 extends RefCounted
 ## Read-only access to the shared balance and item resources.
 
-const VERSION := 4
+const VERSION := 5
 const ITEM_COUNT := 25
 const ITEM_FILES := ["hammer", "rocket_launcher", "tnt", "bowling_ball", "frying_pan", "rock", "wooden_crate",
 	"tire", "barrel", "giant_ball", "freeze_bomb", "stun_bomb", "sticky_slime", "banana_peel", "tornado_bomb",

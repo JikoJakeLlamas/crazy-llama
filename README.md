@@ -84,6 +84,8 @@ The 20 earlier characters and their code are in `backup/before-avatars`.
 1. `blender --background --factory-startup --disable-autoexec Crazy_Llama_25_Meshy_Objects.blend --python game/tools/items_from_blend.py -- C:/some/empty/folder`
 2. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_items.gd -- C:/some/empty/folder`, then once with `--import` instead of `-s ...`
 
+How big each object looks, in the hands and on the floor, is a list of metres in `game/scripts/data/object_sizes.gd`.
+
 The converter puts all 25 textures into one picture, makes five models round that are flat in the file (bowling ball, freeze bomb, tornado bomb, water balloon,
 healing potion) and fills the pale stripes on sides the generator never saw. The flying rocket and the slime on the floor are not in the file; they are built in `item_models.gd`.
 
@@ -126,7 +128,8 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
 - Whoever was grabbed cannot be grabbed again by anyone for 3 seconds, counted from when they are back on their feet (`regrab_immunity` in `balance.gd`).
-- Energy: running (1.4 times as fast) empties it in 2 seconds, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
+- Energy: running (1.4 times as fast) empties it in 1.5 seconds, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
+- The hit of an enemy knocks a weapon out of the hands. It lands up to 1.7 m away and anyone can take it after 0.45 seconds, with the uses it had left. Potions, shields and the like stay, and so does everything while a shield takes the whole blow (`disarm_chance`, `disarm_distance`, `disarm_wait` in `balance.gd`).
 - A rocket flies up to 8 m. Every thrown item stops within 5 m, rolling included.
 - Someone who disconnects is played by a bot; the seat is kept for 60 seconds.
 

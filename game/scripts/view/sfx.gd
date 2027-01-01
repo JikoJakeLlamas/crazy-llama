@@ -72,11 +72,11 @@ func _ready_to_play(n: String, gap: int) -> bool:
 	return true
 
 ## Something that happened to, or was done by, the local player. Also menu sounds.
-func personal(n: String, vol := 0.0, vary := 0.08, pitch := 1.0) -> void:
+func personal(n: String, vol := 0.0, vary := 0.08, pitch := 1.0, recording := "") -> void:
 	if not _ready_to_play(n, 50): return
 	for p in _near:
 		if not p.playing:
-			p.stream = _stream(n)
+			p.stream = _stream(recording if recording else n)
 			p.volume_db = vol
 			p.pitch_scale = pitch * randf_range(1.0 - vary, 1.0 + vary)
 			p.play()
@@ -92,18 +92,24 @@ func blow(n: String, taken := false) -> void:
 	_blow_at = now
 	personal(n, -0.8 * _heat, 0.025, (0.84 if taken else 1.0) * pow(2.0, _heat / 12.0))
 
-## The voice of a character. The recordings are of a boy, girls sound a little higher.
+## The voice of a character. Girls have recordings of their own (ouch_g next to ouch), and every look sounds a little higher or lower,
+## always the same way.
 ## Your own voice cuts itself off, those of others (`mine` false) overlap softly.
 func voice(n: String, avatar: int, mine := true, vol := 0.0) -> void:
-	var pitch := 1.17 if Avatar.pick(avatar, Avatar.GENDER) == 1 else 1.0
-	if not mine: personal(n, vol, 0.06, pitch); return
+	var girl := n + "_g"
+	var said := girl if Avatar.pick(avatar, Avatar.GENDER) == 1 and not variants(girl).is_empty() else n
+	var pitch := tone_of(avatar)
+	if not mine: personal(n, vol, 0.03, pitch, said); return
 	if _mouth.playing and _said == "yell" and n == "ouch": return     # too busy screaming
 	if not _ready_to_play(n, {"yell": 900, "ouch": 1600, "atk_punch": 1100, "atk_kick": 1100}.get(n, 120)): return
 	_said = n
-	_mouth.stream = _stream(n)
+	_mouth.stream = _stream(said)
 	_mouth.volume_db = vol
-	_mouth.pitch_scale = pitch * randf_range(0.95, 1.05)
+	_mouth.pitch_scale = pitch * randf_range(0.97, 1.03)
 	_mouth.play()
+
+static func tone_of(avatar: int) -> float:
+	return 0.93 + 0.14 * fposmod(avatar * 0.61803, 1.0)
 
 ## Something in the world. Heard by everyone near it.
 func world(n: String, pos: Vector3, vol := 0.0) -> void:

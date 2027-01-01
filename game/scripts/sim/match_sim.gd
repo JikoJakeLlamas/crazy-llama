@@ -4,7 +4,7 @@ extends RefCounted
 ## Clients send button requests; everything that matters is decided here.
 
 enum Phase { COUNTDOWN, PLAY, OVERTIME, ROUND_END, MATCH_END }
-enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP, TIRED }
+enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP, TIRED, DISARM }
 const DT := 1.0 / 30.0
 const St := SimPlayer.St
 const K := ItemDef.Kind
@@ -17,6 +17,7 @@ class Pickup:
 	var spot := -1
 	var expires := INF
 	var uses := 1
+	var free_at := 0.0     # still in the air until then
 
 class Proj:
 	var id := 0
@@ -372,6 +373,7 @@ func _grab(p: SimPlayer) -> void:
 	var pick: Pickup = null
 	for id in pickups:
 		var k: Pickup = pickups[id]
+		if k.free_at > time: continue
 		var d := Vector2(k.pos.x - p.pos.x, k.pos.z - p.pos.z).length()
 		if d < best and absf(k.pos.y - p.pos.y) < 1.0:
 			best = d
@@ -534,6 +536,30 @@ func _drop_item(p: SimPlayer) -> void:
 	_add_pickup(k)
 	emit([Ev.DROP, p.slot, k.type])
 
+## The blow of an enemy knocks the weapon out of the hands. It flies a little way and is free for everyone.
+func _disarm(v: SimPlayer, by: int, knock: Vector3) -> void:
+	var k := Pickup.new()
+	k.type = v.item
+	k.uses = v.item_uses
+	k.pos = _loose_spot(v.pos, knock)
+	k.expires = time + bal.dropped_life
+	k.free_at = time + bal.disarm_wait
+	v.item = 0
+	_add_pickup(k)
+	emit([Ev.DISARM, v.slot, by, k.type, k.id])
+
+## A place on the same floor in about that direction, not in a wall and not in a hazard. If there is none: right here.
+func _loose_spot(from: Vector3, dir: Vector3) -> Vector3:
+	dir.y = 0.0
+	dir = dir.normalized() if dir.length() > 0.1 else Vector3.BACK.rotated(Vector3.UP, rng.randf() * TAU)
+	for turn: float in [rng.randf_range(-0.6, 0.6), 1.2, -1.2, PI]:
+		for far: float in [1.0, 0.6]:
+			var p := from + dir.rotated(Vector3.UP, turn) * bal.disarm_distance * far
+			if p.x < 1.0 or p.z < 1.0 or p.x > Arena.N - 1.0 or p.z > Arena.N - 1.0: continue
+			p.y = arena.floor_at(p.x, p.z, from.y, time)
+			if absf(p.y - from.y) < 0.6 and not arena.is_danger(p) and not arena.solid(p + Vector3.UP * 0.5) and arena.clear_line(from + Vector3.UP * 0.8, p + Vector3.UP * 0.8): return p
+	return Vector3(from.x, arena.floor_at(from.x, from.z, from.y, time), from.z)
+
 func _heal(p: SimPlayer, amount: int) -> void:
 	var before := p.hp
 	p.hp = mini(bal.max_hp, p.hp + amount)
@@ -551,6 +577,7 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 	if by >= 0 and by != v.slot:
 		v.last_hitter = by
 		v.last_hit_t = time
+	var covered := v.shield_hp >= dmg and dmg > 0      # the shield took all of it
 	if v.shield_hp > 0 and dmg > 0:
 		var soak := mini(v.shield_hp, dmg)
 		v.shield_hp -= soak
@@ -558,6 +585,7 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 		if v.shield_hp <= 0: v.shield_t = 0.0
 	v.hp -= dmg
 	emit([Ev.HIT, by, v.slot, dmg, kind, v.pos])
+	if by >= 0 and by != v.slot and v.item > 0 and not covered and Defs.item(v.item).is_weapon() and rng.randf() < bal.disarm_chance: _disarm(v, by, knock)
 	if v.holding >= 0: _release(v)
 	if v.hp <= 0:
 		_knock_out(v)

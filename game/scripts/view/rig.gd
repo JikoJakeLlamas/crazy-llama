@@ -499,9 +499,14 @@ func _place_item() -> void:
 	if held_item == 0: return
 	item.mesh = ItemModels.mesh(held_item)
 	var def := Defs.item(held_item)
+	var size := ObjectSizes.held(held_item)
 	if def.kind == ItemDef.Kind.MELEE:
 		var hand := skel.transform * skel.get_bone_global_pose(B.FORE_R)
 		item.transform = hand * Transform3D(Basis.from_euler(Vector3(1.75, 0, 0)), Vector3(0.07 * -1.0, -0.27, 0.03))
 	elif held_item == 2: item.transform = Transform3D(Basis.IDENTITY, Vector3(-0.28, 1.05, 0.25))
-	elif def.heavy: item.transform = Transform3D(Basis.IDENTITY, Vector3(sin(t * 38) * 0.015, 1.5 + def.radius, 0))
-	else: item.transform = Transform3D(Basis.IDENTITY, Vector3(0, 0.9, 0.52))
+	elif def.heavy: item.transform = Transform3D(Basis.IDENTITY, Vector3(sin(t * 38) * 0.015, 1.5 + def.radius * size, 0))
+	else:
+		# Big things are held further away, so that they neither swallow the body nor drag on the floor.
+		var box := item.mesh.get_aabb()
+		item.transform = Transform3D(Basis.IDENTITY, Vector3(0, maxf(0.9, 0.12 - box.position.y * size), maxf(0.52, 0.2 - box.position.z * size)))
+	item.transform = item.transform.scaled_local(Vector3.ONE * size)

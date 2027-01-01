@@ -52,7 +52,7 @@ extends Resource
 @export var slow_speed_mul := 0.5
 @export_group("Energy: 1.0 is a full bar")
 @export var run_speed_mul := 1.4
-@export var run_time := 2.0               ## Seconds of running that empty a full bar.
+@export var run_time := 1.5               ## Seconds of running that empty a full bar.
 @export var energy_regen_time := 10.0     ## Seconds that fill an empty bar while not running.
 @export var throw_player_energy := 0.6    ## Paid at the throw, and needed to lift someone.
 @export var run_again_energy := 0.15      ## Whoever ran until the bar was empty can run again from here.
@@ -65,6 +65,9 @@ extends Resource
 @export var throw_up_velocity := 5.5
 @export var projectile_life := 6.0
 @export var trap_life := 14.0
+@export var disarm_chance := 1.0        ## How often an enemy's hit knocks the weapon out of the hands: 1 always, 0.5 every other time.
+@export var disarm_distance := 1.7      ## How far it flies.
+@export var disarm_wait := 0.45         ## Seconds until somebody can pick it up again.
 @export var max_projectiles := 28
 @export_group("Match")
 @export var countdown := 4.0

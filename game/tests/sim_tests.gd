@@ -17,7 +17,7 @@ func _init() -> void:
 	var suite: String = a[0] if a.size() > 0 else "all"
 	var t0 := Time.get_ticks_msec()
 	if suite in ["arena", "all"]: test_arena()
-	if suite in ["combat", "all"]: test_combat(); _energy_tests()
+	if suite in ["combat", "all"]: test_combat(); _energy_tests(); _disarm_tests()
 	if suite in ["items", "all"]: test_items()
 	if suite in ["rules", "all"]: test_rules()
 	if suite == "soak": soak(int(a[1]), float(a[2]))
@@ -266,7 +266,51 @@ func throw_test(s: MatchSim, type: int) -> void:
 	s.players[0].item = type
 	s.players[0].item_uses = Defs.item(type).uses
 
-## Running empties the energy in 2 seconds, 10 seconds fill it, throwing a player takes 60%.
+## An enemy's hit knocks weapons out of the hands, never potions, never through a shield, never by a hazard or a friend.
+func _disarm_tests() -> void:
+	const Ev := MatchSim.Ev
+	for t in range(1, 26):
+		var s := duel()
+		var v := s.players[1]
+		v.item = t; v.item_uses = 2
+		s.events.clear()
+		s._hurt(v, 0, 10, Vector3(3, 0, 0), ItemDef.Effect.NONE, 0.16, 1)
+		var weapon := Defs.item(t).is_weapon()
+		ok(weapon == not t in [21, 22, 23, 24, 25], "%s is a weapon or not" % Defs.item(t).title)
+		ok((v.item == 0) == weapon and has_event(s, Ev.DISARM) == weapon and s.pickups.size() == int(weapon), "a hit takes the %s: %s" % [Defs.item(t).title, weapon])
+		if not weapon: continue
+		var k: MatchSim.Pickup = s.pickups.values()[0]
+		ok(k.type == t and k.uses == 2 and k.pos.distance_to(v.pos) < 1.9 and not s.arena.solid(k.pos + Vector3.UP * 0.5), "it lies close by, at %s" % k.pos)
+	var s := duel()
+	var v := s.players[1]
+	for how in ["hazard", "shield", "protected"]:
+		v.item = 6
+		v.hp = 100; v.shield_hp = 40 if how == "shield" else 0; v.protect = 1.0 if how == "protected" else 0.0
+		s._hurt(v, -1 if how == "hazard" else 0, 10, Vector3(3, 0, 0), ItemDef.Effect.NONE, 0.0, 1)
+		ok(v.item == 6, "%s: the rock stays" % how)
+	# nobody can take it while it flies, then everybody can
+	v.reset_life()
+	v.item = 1; v.item_uses = 3
+	s._hurt(v, 0, 10, Vector3(3, 0, 0), ItemDef.Effect.NONE, 0.0, 1)
+	var p := s.players[0]
+	put(s, 1, Vector3(5, 0, 5))
+	put(s, 0, s.pickups.values()[0].pos)
+	press(s, 0, Defs.B_GRAB)
+	ok(p.item == 0, "still flying")
+	run(s, 0.7)
+	press(s, 0, Defs.B_GRAB)
+	ok(p.item == 1 and p.item_uses == 3, "the attacker picks it up, with %d uses left" % p.item_uses)
+	# anywhere in any arena it ends on a floor where it can be reached
+	for i in 5:
+		var m := duel({"arena": i})
+		var bad := 0
+		for q in m.arena.safe:
+			for d in 6:
+				var at := m._loose_spot(q, Vector3.BACK.rotated(Vector3.UP, d * TAU / 6))
+				if at.distance_to(q) > 2.0 or m.arena.solid(at + Vector3.UP * 0.5) or (m.arena.is_danger(at) and not m.arena.is_danger(q)): bad += 1
+		ok(bad == 0, "arena %d: %d lost weapons" % [i, bad])
+
+## Running empties the energy in 1.5 seconds, 10 seconds fill it, throwing a player takes 60%.
 func _energy_tests() -> void:
 	var b := Defs.bal
 	var s := duel()
@@ -287,7 +331,7 @@ func _energy_tests() -> void:
 		secs += DT
 		fastest = maxf(fastest, absf(p.vel.x))
 		worst = maxf(worst, maxf(pred.me.pos.distance_to(p.pos), absf(pred.me.energy - p.energy)))
-	ok(absf(secs - 2.0) < 0.1, "running empties the energy in %.2f s" % secs)
+	ok(absf(secs - 1.5) < 0.1, "running empties the energy in %.2f s" % secs)
 	ok(absf(fastest - b.walk_speed * b.run_speed_mul) < 0.05, "running is %.1f m/s" % fastest)
 	ok(worst < 0.02, "the client predicts running, off by %.3f" % worst)
 	fastest = 0.0

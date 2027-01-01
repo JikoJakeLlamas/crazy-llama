@@ -16,6 +16,9 @@ var note := ""             # connection message
 var _poop := 0.0
 var _poop_t := 0.0     # since it hit
 var _blind := false
+var _kos: Array = []      # [world pos, yours, age]
+var _down_t := 0.0     # since you were knocked out
+const KO_LIFE := 1.25
 var _weak := 0.0       # shakes the energy bar
 # x, y as parts of the screen, radius in pixels of a 720 px high screen
 const SPLATS := [[0.5, 0.42, 150], [0.3, 0.3, 120], [0.7, 0.33, 125], [0.16, 0.5, 110], [0.85, 0.52, 115], [0.4, 0.68, 105], [0.62, 0.7, 110], [0.1, 0.18, 85], [0.9, 0.16, 90], [0.52, 0.12, 80], [0.22, 0.8, 80], [0.8, 0.84, 80]]
@@ -49,6 +52,15 @@ func pop(text: String, pos: Vector3, col: Color, size_ := 1.0) -> void:
 	if text.trim_prefix("+").is_valid_int(): aside = [-1, 1].pick_random() * randf_range(0.8, 1.1)     # numbers fly up beside the character, not over the bar
 	_pops.append([text, pos + Vector3(aside * 0.7, 0.8, -aside * 0.7), col, size_, 0.0])
 
+## Something more important is about to be said: the comic words make room, numbers stay.
+func hush() -> void:
+	_pops = _pops.filter(func(p): return p[0].trim_prefix("+").is_valid_int())
+
+## The badge above somebody who was knocked out, larger if it was you who did it.
+func ko(pos: Vector3, yours: bool) -> void:
+	if _kos.size() > 5: _kos.pop_front()
+	_kos.append([pos + Vector3.UP * 2.7, yours, 0.0])
+
 func feed(by: int, vic: int) -> void:
 	_feed.append([by, vic, 4.0])
 	if _feed.size() > 4: _feed.pop_front()
@@ -72,10 +84,13 @@ func _process(dt: float) -> void:
 	_banner_t -= dt
 	for p in _pops: p[4] += dt
 	_pops = _pops.filter(func(p): return p[4] < 0.9)
+	for k in _kos: k[2] += dt
+	_kos = _kos.filter(func(k): return k[2] < KO_LIFE)
 	for f in _feed: f[2] -= dt
 	_feed = _feed.filter(func(f): return f[2] > 0.0)
 	var s := game.latest()
 	if s: _update_bars(s, dt)
+	_down_t = _down_t + dt if s and s.state[game.me] & 15 == SimPlayer.St.DEAD else 0.0
 	var blind := s != null and s.flags[game.me] & 64 != 0 and s.state[game.me] & 15 != SimPlayer.St.DEAD
 	if blind and not _blind: _poop_t = 0.0
 	_blind = blind
@@ -105,20 +120,28 @@ func _draw() -> void:
 	var u := minf(size.y / 720.0, size.x / 1000.0)
 	_bars(s, u)
 	for p in _pops:
+		if _down_t > 0.0 and p[1].distance_to(game.shown[game.me]) < 4.0: continue      # keeps the middle clear
 		if game.cam.is_position_behind(p[1]): continue
 		var k: float = p[4] / 0.9
 		var at: Vector2 = game.cam.unproject_position(p[1] + Vector3(0, k * 0.9, 0))
 		var grow := minf(1.0, p[4] * 9.0) * (1.0 + 0.25 * sin(minf(1.0, p[4] * 6.0) * PI))
 		_text(at, p[0], int(24 * p[3] * u * grow) + 1, Color(p[2], 1.0 - maxf(0.0, k - 0.6) * 2.5))
+	for k in _kos:
+		if game.cam.is_position_behind(k[0]): continue
+		KoBadge.draw(self, game.cam.unproject_position(k[0]) - Vector2(0, k[2] * 14.0 * u), (150 if k[1] else 104) * u, k[2], KO_LIFE)
 	if _poop > 0.0: _splat(u)
 	_top(u)
 	if not _blind: _minimap(s, u)
 	var y := 150 * u
 	for f in _feed:
 		var a: float = minf(1.0, f[2])
-		var txt := "%s  bonked  %s" % [game.info[f[0]].name, game.info[f[1]].name] if f[0] >= 0 else "%s  met a hazard" % game.info[f[1]].name
+		if f[0] >= 0:
+			_feed_line(f, y + 62 * u, a, u)
+			y += 25 * u
+			continue
+		var txt: String = "%s  met a hazard" % game.info[f[1]].name
 		var w := Ui.font().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * u)).x
-		_text(Vector2(size.x - w - 24 * u, y + 62 * u), txt, int(15 * u), Color(1, 1, 1, a) if f[0] != game.me and f[1] != game.me else Color(1, 0.9, 0.3, a), false, 4)
+		_text(Vector2(size.x - w - 24 * u, y + 62 * u), txt, int(15 * u), Color(1, 1, 1, a) if f[1] != game.me else Color(1, 0.9, 0.3, a), false, 4)
 		y += 22 * u
 	if _tip_t > 0.0:
 		_text(Vector2(size.x / 2, size.y * 0.80), _tip, int(24 * u), Color(1, 0.9, 0.3, minf(1, _tip_t * 2)))
@@ -127,18 +150,32 @@ func _draw() -> void:
 	if game.phase == MatchSim.Phase.COUNTDOWN and game.phase_t < 3.2:
 		_text(Vector2(size.x / 2, size.y * 0.5), str(maxi(1, ceili(game.phase_t))), int(120 * u), Color(1, 0.85, 0.15), true, 18)
 	elif st == SimPlayer.St.DEAD and game.phase in [1, 2]:
-		_text(Vector2(size.x / 2, size.y * 0.42), "KNOCKED OUT!" if not s.flags[game.me] & 256 else "YOU ARE OUT", int(44 * u), Color(1, 0.4, 0.3), true, 12)
-		_text(Vector2(size.x / 2, size.y * 0.42 + 36 * u), "Back in a moment..." if not s.flags[game.me] & 256 else "Enjoy the show", int(20 * u), Color.WHITE)
+		KoBadge.draw(self, Vector2(size.x / 2, size.y * 0.31), 270 * u, _down_t, 99.0, true)
+		_text(Vector2(size.x / 2, size.y * 0.31 + 128 * u), "KNOCKED OUT!" if not s.flags[game.me] & 256 else "YOU ARE OUT", int(30 * u), Color.WHITE, true, 10)
+		_text(Vector2(size.x / 2, size.y * 0.31 + 156 * u), "Back in a moment..." if not s.flags[game.me] & 256 else "Enjoy the show", int(20 * u), Color.WHITE)
 	elif st == SimPlayer.St.HELD: _text(Vector2(size.x / 2, size.y * 0.70), "MASH ANY BUTTON TO WRIGGLE FREE!", int(24 * u), Color(1, 0.9, 0.3))
 	if _banner_t > 0.0: _text(Vector2(size.x / 2, size.y * 0.30), _banner, int(54 * u), Color(1, 1, 1, minf(1, _banner_t * 2)), true, 14)
 	if note != "": _text(Vector2(size.x / 2, size.y * 0.6), note, int(24 * u), Color(1, 0.7, 0.3))
+
+## Who knocked out whom, with the badge between the names.
+func _feed_line(f: Array, y: float, a: float, u: float) -> void:
+	var fs := int(15 * u)
+	var c := Color(1, 1, 1, a) if f[0] != game.me and f[1] != game.me else Color(1, 0.9, 0.3, a)
+	var x := size.x - 24 * u - Ui.font().get_string_size(game.info[f[1]].name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	_text(Vector2(x, y), game.info[f[1]].name, fs, c, false, 4)
+	var h := 27 * u
+	var w := h * KoBadge.SIZE.x / KoBadge.SIZE.y
+	x -= w + 5 * u
+	draw_texture_rect(KoBadge.texture(f[1] == game.me), Rect2(x, y - 5 * u - h / 2, w, h), false, Color(1, 1, 1, a))
+	x -= 5 * u + Ui.font().get_string_size(game.info[f[0]].name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	_text(Vector2(x, y), game.info[f[0]].name, fs, c, false, 4)
 
 ## How far above the feet the bar floats: clear of the hair, and of anything carried overhead.
 func _bar_height(i: int, s: GameView.Snap) -> float:
 	var up := 2.6
 	var carried := s.hold[i]
 	if carried >= 0: up = 4.55     # above the bar of the one being carried
-	elif s.item[i] > 0 and Defs.item(s.item[i]).heavy and s.item[i] != 2: up = 1.9 + Defs.item(s.item[i]).radius * 2.0 if Defs.item(s.item[i]).kind != ItemDef.Kind.MELEE else up
+	elif s.item[i] > 0 and Defs.item(s.item[i]).heavy and s.item[i] != 2: up = 1.9 + Defs.item(s.item[i]).radius * 2.0 * maxf(1.0, ObjectSizes.held(s.item[i])) if Defs.item(s.item[i]).kind != ItemDef.Kind.MELEE else up
 	return maxf(up, 2.6)
 
 func _bars(s: GameView.Snap, u: float) -> void:

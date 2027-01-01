@@ -268,8 +268,18 @@ func _process(dt: float) -> void:
 	_projectiles(a, b, k)
 	for id in pickups:
 		var q: Dictionary = pickups[id]
+		if q.has("fly"):
+			# Knocked out of somebody's hands: it tumbles through the air to where it will lie.
+			q.fly += dt / 0.45
+			var f := minf(q.fly, 1.0)
+			q.node.position = q.from.lerp(q.pos + Vector3.UP * q.lift, f) + Vector3.UP * sin(f * PI) * 1.3
+			q.node.rotation += Vector3(13.0, 9.0, 0.0) * dt
+			if f < 1.0: continue
+			q.erase("fly")
+			q.node.rotation = Vector3.ZERO
+			fx.burst("dust", q.pos + Vector3.UP * 0.1, Color(0, 0, 0, 0), 0.9)
 		q.node.rotation.y += dt * 1.6
-		q.node.position.y = q.pos.y + 0.55 + sin(clock * 3.0 + id) * 0.08
+		q.node.position.y = q.pos.y + q.lift + sin(clock * 3.0 + id) * 0.08
 	view.animate(clock if me < 0 else clock)
 	_camera(dt)
 	_beeps()
@@ -344,6 +354,7 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 		if not n:
 			n = MeshInstance3D.new()
 			n.mesh = ItemModels.flying(d[0])
+			n.scale = Vector3.ONE * ObjectSizes.held(d[0])
 			add_child(n)
 			projs[id] = n
 			n.position = d[1]
@@ -351,15 +362,16 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 		var p := from.lerp(d[1], k)
 		var mv := p - n.position
 		var def := Defs.item(d[0])
-		var half := 0.75 if d[0] == 10 else 0.3
-		n.position = Vector3(p.x, maxf(p.y, arena.floor_at(p.x, p.z, p.y, clock) + (half if not d[2] else 0.12)), p.z)
+		var big := ObjectSizes.held(d[0])
+		var half := (0.75 if d[0] == 10 else 0.3) * big
+		n.position = Vector3(p.x, maxf(p.y, arena.floor_at(p.x, p.z, p.y, clock) + (half if not d[2] else 0.12 * big)), p.z)
 		if d[2]:
 			if d[0] == 13 and not n.has_meta("down"):
 				n.set_meta("down", true)
 				n.mesh = ItemModels.puddle()
 				_show("sticky_slime", n.position - Vector3(0, 0.1, 0))
 			n.rotation = Vector3.ZERO
-			n.scale = Vector3(1.9, 1.0, 1.9) if d[0] == 13 else Vector3.ONE
+			n.scale = Vector3(1.9, 1.0, 1.9) if d[0] == 13 else Vector3.ONE * big
 			if d[0] == 20: n.position.y = p.y + 0.55 + sin(clock * 3.0) * 0.08; n.rotation.y = clock * 1.6
 		elif d[0] == 2:
 			if mv.length() > 0.01:
@@ -411,10 +423,11 @@ func _add_pickup(id: int, type: int, pos: Vector3) -> void:
 	if pickups.has(id): return
 	var n := MeshInstance3D.new()
 	n.mesh = ItemModels.mesh(type)
-	n.scale = Vector3.ONE * (0.9 if type != 10 else 0.55)
-	n.position = pos + Vector3.UP * 0.55
+	n.scale = Vector3.ONE * ObjectSizes.lying(type)
+	var lift := maxf(0.55, 0.08 - n.mesh.get_aabb().position.y * n.scale.y)      # big ones do not sink into the floor
+	n.position = pos + Vector3.UP * lift
 	add_child(n)
-	pickups[id] = {"node": n, "type": type, "pos": pos}
+	pickups[id] = {"node": n, "type": type, "pos": pos, "lift": lift}
 
 func _mine(a: int, b := -9) -> bool:
 	return a == me or b == me
@@ -452,6 +465,7 @@ func _event(e: Array) -> void:
 				hud.tip(Defs.item(e[2]).title, Defs.item(e[2]).hint)
 		Ev.DROP:
 			if _mine(e[1]): Sfx.personal("drop")
+		Ev.DISARM: _disarmed(e)
 		Ev.SWING:
 			rigs[e[1]].attack(e[2], e[4] if e.size() > 4 else 0)
 			if _mine(e[1]):
@@ -489,7 +503,8 @@ func _event(e: Array) -> void:
 			info[e[1]].deaths += 1
 			if e[2] >= 0: info[e[2]].kos += 1
 			hud.feed(e[2], e[1])
-			hud.pop("K.O.!", shown[e[1]], Color(1, 0.85, 0.1), 1.6)
+			if _mine(e[1], e[2]): hud.hush()
+			if e[1] != me: hud.ko(shown[e[1]], e[2] == me)      # your own is shown in the middle of the screen
 			if _mine(e[1], e[2]):
 				Sfx.personal("ko")
 				_shake = 0.6
@@ -524,6 +539,28 @@ func _event(e: Array) -> void:
 		Ev.IMMUNE:
 			if _mine(e[1], e[2]): Sfx.personal("shield", -8.0)
 		Ev.EXPLODE: _explosion(e[1], e[2])
+
+## A weapon is knocked out of somebody's hands: a flash and a ring at the hands, sparks in the colour of the weapon.
+func _disarmed(e: Array) -> void:
+	var at := shown[e[1]]
+	var hands := at + Vector3.UP * (1.9 if Defs.item(e[3]).heavy else 1.1)
+	if pickups.has(e[4]):
+		var q: Dictionary = pickups[e[4]]
+		q.from = hands
+		q.fly = 0.0
+		q.node.position = hands
+	if _near(at):
+		fx.burst("star", hands, Color(0, 0, 0, 0), 1.2)
+		fx.burst("chips", hands, Defs.item(e[3]).color, 0.9)
+		fx.pack._flash(hands, Color(1, 0.95, 0.7, 0.9), 0.9, 0.16)
+		fx.pack._ring(at, Color(1, 0.8, 0.25, 0.85), 0.35, 0.32, 3.6, 1.0)
+	if not _mine(e[1], e[2]): return
+	hud.hush()
+	hud.pop("DROPPED IT!" if e[1] == me else "DISARMED!", at + Vector3.UP * 1.5, Color(1, 0.5, 0.25) if e[1] == me else Color(0.45, 0.95, 1), 1.25)
+	Sfx.personal("clunk", -2.0)
+	if e[1] == me:
+		hud.tip("You lost the %s!" % Defs.item(e[3]).title, "A hit knocks weapons out of your hands. Grab it back!")
+		_shake = maxf(_shake, 0.4)
 
 func _hit(e: Array) -> void:
 	var by: int = e[1]

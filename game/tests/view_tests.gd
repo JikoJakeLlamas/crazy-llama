@@ -51,6 +51,7 @@ func _ready() -> void:
 	_run_button(g)
 	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
+	_disarm(g)
 	_volcano()
 	_avatars()
 	_heads()
@@ -64,6 +65,26 @@ func _ready() -> void:
 	await _menus()
 	print("view: %s" % ("PASS" if fails == 0 else "%d FAILED" % fails))
 	get_tree().quit(1 if fails else 0)
+
+## A weapon that is knocked away flies from the hands to its place. Sizes come from the list. The badge replaces the text.
+func _disarm(g: GameView) -> void:
+	ok(ObjectSizes.METRES.size() == 25, "a size for every object")
+	for t in range(1, 26):
+		var long := ItemModels.mesh(t).get_aabb().get_longest_axis_size()
+		ok(absf(long * ObjectSizes.held(t) - ObjectSizes.METRES[t][0]) < 0.001 and absf(long * ObjectSizes.lying(t) - ObjectSizes.METRES[t][1]) < 0.001, "size of object %d" % t)
+	g._on_events([[Ev_.SPAWN, 5001, 1, g.shown[5] + Vector3(1.5, 0, 0)], [Ev_.DISARM, 5, 0, 1, 5001]])
+	var q: Dictionary = g.pickups[5001]
+	ok(q.has("fly") and q.node.position.distance_to(g.shown[5]) < 2.5 and q.node.position.y > g.shown[5].y + 0.8, "it starts at the hands")
+	ok(absf(q.node.mesh.get_aabb().get_longest_axis_size() * q.node.scale.x - ObjectSizes.METRES[1][1]) < 0.01, "size on the floor")
+	for i in 40: g._process(0.03)
+	ok(not q.has("fly") and Vector2(q.node.position.x - q.pos.x, q.node.position.z - q.pos.z).length() < 0.01, "and lands in its place")
+	g._on_events([[Ev_.GONE, 5001]])
+	for down in [false, true]:
+		var im := KoBadge.texture(down).get_image()
+		ok(im.get_size() == Vector2i(520, 380) and im.get_pixel(260, 190).a > 0.9 and im.get_pixel(2, 2).a < 0.1, "the badge is drawn")
+	g.hud._kos.clear()
+	g._on_events([[Ev_.KO, 5, 4, g.shown[5]], [Ev_.KO, 6, 0, g.shown[6]], [Ev_.KO, 0, 5, g.shown[0]]])
+	ok(g.hud._kos.size() == 2 and not g.hud._kos[0][1] and g.hud._kos[1][1], "a badge for others, a large one for yours")
 
 ## The lava arena: everything around it is there, nothing of it stands where players walk, and what flies keeps moving.
 func _volcano() -> void:
@@ -187,10 +208,17 @@ func _voices(hear: Callable) -> void:
 	ok(hear.call([Ev_.KO, 0, 5, Vector3.ZERO]).has("yell") and hear.call([Ev_.KO, 5, 0, Vector3.ZERO]).has("laugh"), "a yell when knocked out, a laugh for a knock-out")
 	Sfx._last.clear(); Sfx._said = ""
 	Sfx.voice("atk_kick", Avatar.with(0, Avatar.GENDER, 0))
-	var boy := Sfx._mouth.pitch_scale
+	ok(Sfx._mouth.stream in Sfx.variants("atk_kick"), "the voice of a boy")
 	Sfx._last.clear()
 	Sfx.voice("atk_kick", Avatar.with(0, Avatar.GENDER, 1))
-	ok(boy < 1.06 and Sfx._mouth.pitch_scale > 1.1, "girls sound higher")
+	ok(Sfx._mouth.stream in Sfx.variants("atk_kick_g"), "girls have their own voice")
+	for n in ["atk_punch", "atk_kick", "ouch", "yell", "effort", "jump", "laugh", "cry"]: ok(Sfx.variants(n).size() >= 3 and Sfx.variants(n + "_g").size() == Sfx.variants(n).size(), "%s for boys and girls" % n)
+	var tones := {}
+	for i in 30:
+		var t := Sfx.tone_of(Avatar.random())
+		ok(t >= 0.93 and t <= 1.07, "tone %.2f" % t)
+		tones[snappedf(t, 0.02)] = true
+	ok(tones.size() > 3, "not everybody sounds the same")
 
 ## 3, 2, 1 in rising pitch before a round; ticks, then the same three beats at its end. The music loops without a gap.
 func _countdown(g: GameView) -> void:

@@ -10,49 +10,51 @@ const OUT = path.join(__dirname, "..", "build", "sounds");
 // ---------------------------------------------------------------- the boy
 // Resonances of a child's mouth in Hz for each vowel (measured averages, Peterson and Barney 1952).
 const MOUTH = { a: [1030, 1500, 3170], A: [1010, 2250, 3320], u: [430, 1170, 3260], o: [620, 1060, 3180], e: [690, 2500, 3570], i: [370, 3100, 3730], uh: [850, 1590, 3360], r: [560, 1650, 2250], n: [290, 1450, 2700], w: [380, 850, 2700] };
-/** Speaks: v = vowels over time, f0 = pitch, amp = voice, air = breath, hiss = [kind, time, length, loudness]. */
-function voice({ v, f0, amp, air = [[0, 0]], tense = 0.6, vib = 0, rate = 6, rough = 0.05, hiss = [], len }) {
-  const s = new Sound(), over = 4, n = Math.round(len * SR), HR = SR * over;
-  const state = Array.from({ length: 6 }, () => [0, 0]), co = Array.from({ length: 6 }, () => [1, 0, 0]);
-  const breath = filter(); let ph = 0, jit = 1, shim = 1, odd = 0, tilt = 0, l1 = 0, l2 = 0;
-  const open = 0.66 - 0.24 * tense, tiltK = 1 - Math.exp(-TAU * (1800 + 5200 * tense) / HR), aa = 1 - Math.exp(-TAU * 11000 / HR);
+/** Who speaks: higher voice, smaller mouth, more air. The girl is a voice of her own, not the boy played faster. */
+const BOY = { p: 1, size: 1, breath: 1, press: 1 }, GIRL = { p: 1.2, size: 0.9, breath: 1.25, press: 0.88 };
+let who = BOY;
+/** Air drawn in or let out: [start, end] in Hz. */
+const breathe = (len, f, vol) => new Sound().noise({ len, f: f.map(x => x / who.size), q: 1.1, vol, attack: len * 0.45, curve: 1.1 }).noise({ len, f: f.map(x => x * 2.3 / who.size), q: 1.4, vol: vol * 0.45, attack: len * 0.5, curve: 1.2 });
+/** A short grunt of effort or pain, no words: that is where a made voice sounds most like a real one.
+ * v = the vowels it passes through, p = pitch, len = length, press = how hard the throat is squeezed (0 soft, 1 hard), breath = air in the voice,
+ * puff = the air let go afterwards, growl = roughness, close = "f" or "m" at the end, size = length of the mouth and throat (1 = a boy of ten). */
+function grunt({ v, p, len, press = 0.5, breath = 0.3, puff = 0.5, growl = 0.1, rise = 1.12, fall = 0.7, attack = 0.014, peak = 0.22, close = "", h = 0, size = 1, bend = 0, vib = 0, trem = 0, rate = 6 }) {
+  p *= who.p; size *= who.size; breath *= who.breath; press *= who.press;
+  const s = new Sound(), over = 4, HR = SR * over, tail = 0.11, n = Math.round((h + len + tail) * SR);
+  const st = Array.from({ length: 5 }, () => [0, 0]), co = Array.from({ length: 5 }, () => [1, 0, 0]);
+  const air = filter(), lips = filter(), end = filter();
+  let ph = 0, per = 1, loud = 1, odd = 1, t1 = 0, t2 = 0, slow = 0, drift = 0, was = 0;
+  const pitch = [[0, p * 0.86], [len * peak, p * rise], [len * 0.55, p * (1 + bend)], [len, p * fall]];
+  const env = t => t <= 0 || t >= len ? 0 : Math.min(1, t / attack) * Math.pow(Math.cos(Math.PI / 2 * clamp((t / len - peak) / (1 - peak), 0, 1)), 0.8) * (0.75 + 0.25 * smooth(t / (len * peak)));
   for (let i = 0; i < n; i++) {
-    const t = i / SR, hz = at(f0, t, smooth) * (1 + vib * Math.sin(TAU * rate * t));
+    const t = i / SR - h, a = env(t) * (1 - trem * (0.5 + 0.5 * Math.sin(TAU * rate * t + 1))), push = press * (0.35 + 0.65 * a);
+    if (i % 32 === 0) {
+      slow += (rr(-1, 1) - slow) * 0.06; drift = slow * 0.16;                                        // nobody holds a note still
+      const k = clamp(t / len, 0, 1), m = [0, 1, 2].map(j => at(v.map(([x, y]) => [x, MOUTH[y][j]]), k, smooth));
+      const open = 0.72 + 0.28 * Math.min(1, a * 1.5), hz = at(pitch, clamp(t, 0, len));
+      const fr = [Math.max(m[0] * open, hz * 1.02), m[1], m[2], 4300, 5500].map(x => x / size);
+      fr.forEach((f, j) => { const bw = [110, 140, 220, 340, 480][j] * (1 + 0.5 * (1 - a)), r = Math.exp(-Math.PI * bw / SR), c = -r * r, b = 2 * r * Math.cos(TAU * f / SR); co[j] = [1 - b - c, b, c]; });
+    }
+    const wave = Math.sin(TAU * rate * t + slow * 4), hz = at(pitch, clamp(t, 0, len)) * (1 + drift + vib * wave), oq = 0.74 - 0.26 * push;
+    const k1 = 1 - Math.exp(-TAU * (900 + 5200 * push * push + 700 * a) / HR), k2 = 1 - Math.exp(-TAU * 9000 / HR);   // louder is also brighter
     let src = 0, gate = 0;
-    for (let k = 0; k < over; k++) {
-      ph += hz * jit / HR;
-      if (ph >= 1) { ph -= 1; jit = 1 + rr(-1, 1) * (0.006 + rough * 0.12); odd = 1 - odd; shim = 1 + rr(-1, 1) * (0.03 + rough) - odd * rough * 1.5; }
-      const x = ph / open, g = x < 1 ? x * (2 - 3 * x) * shim : 0;
-      gate = x < 1 ? 1 : 0.35;
-      tilt += (g - tilt) * tiltK; l1 += (tilt - l1) * aa; l2 += (l1 - l2) * aa; src = l2;
+    for (let q = 0; q < over; q++) {
+      ph += hz * per / HR;
+      if (ph >= 1) { ph -= 1; odd = -odd; const g = growl * (1.4 - a); per = 1 + rr(-1, 1) * (0.008 + 0.05 * g) + odd * 0.05 * g; loud = 1 + rr(-1, 1) * (0.04 + 0.3 * g) + odd * 0.35 * g; }
+      const u = ph / oq, g = u < 1 ? (2 * u - 3 * u * u) * loud : 0;                                 // air through the vocal folds, as the lips let it out
+      gate += (u < 1 ? 0.35 + 2.6 * u * u * (1 - u) * 2 : 0.3) / over;
+      t1 += (g - t1) * k1; t2 += (t1 - t2) * k2; src = t2;
     }
-    if (i % 24 === 0) {
-      const f = [0, 1, 2].map(j => at(v.map(([a, b]) => [a, MOUTH[b][j]]), t, smooth));
-      f[0] = Math.max(f[0], hz * 1.05);                    // a shouting mouth opens with the pitch
-      const nose = at(v.map(([a, b]) => [a, b === "n" ? 1 : 0]), t);
-      [[f[0], 95 + 60 * nose], [f[1], 130 + 160 * nose], [f[2], 210 + 200 * nose], [4550, 320], [5700, 420], [7400, 900]].forEach(([fr, bw], j) => {
-        const r = Math.exp(-Math.PI * bw / SR), c = -r * r, b = 2 * r * Math.cos(TAU * fr / SR);
-        co[j] = [1 - b - c, b, c];
-      });
-    }
-    let x = src * at(amp, t) + breath(rnd() * 2 - 1, 900, 0.5, "high") * at(air, t) * 0.16 * gate;
-    for (let j = 0; j < 6; j++) { const [a, b, c] = co[j], y = a * x + b * state[j][0] + c * state[j][1]; state[j][1] = state[j][0]; state[j][0] = y; x = y; }
-    s.put(i, Math.tanh(x * 1.1) * Math.min(1, (n - i) / SR / 0.045));       // the breath fades too
+    const before = t < 0 ? smooth((t + h) / h) * 1.1 : 0, after = t > len * 0.55 ? Math.exp(-Math.max(0, t - len) / 0.035) * smooth((t - len * 0.55) / (len * 0.4)) * puff : 0;
+    const wind = air(rnd() * 2 - 1, 1500, 0.6, "high") * (breath * a * gate * 0.5 + (before + after) * 0.2);
+    let x = src * a * 1.3 + wind;
+    for (let j = 0; j < 5; j++) { const [g, b, c] = co[j], y = g * x + b * st[j][0] + c * st[j][1]; st[j][1] = st[j][0]; st[j][0] = y; x = y; }
+    if (close === "f") x = lips(x, 9000 - 7600 * smooth((t / len - 0.6) / 0.35), 0.7, "low") + end(rnd() * 2 - 1, 5200, 0.9, "band") * 0.05 * smooth((t / len - 0.55) / 0.3) * Math.exp(-Math.max(0, t - len) / 0.03);
+    if (close === "m") x = lips(x, 9000 - 8100 * smooth((t / len - 0.45) / 0.35), 0.7, "low");
+    const y = x - was * 0.25; was = x;
+    s.put(i, Math.tanh(y * 1.2) * Math.min(1, (n - i) / (0.02 * SR)));
   }
-  for (const [kind, t, l, g] of hiss) s.noise({ t, len: l, vol: g, curve: kind === "t" || kind === "k" ? 2 : 1, attack: kind === "ch" || kind === "f" ? 0.012 : 0.001, q: 2.4, kind: "band", f: { ch: 4300, t: 5200, k: 2600, f: 6800, s: 7600 }[kind] });
-  return s.room(0.05, 0.6);
-}
-/** One shout: h/y/w opening, a main vowel and an ending. p = pitch, l = length. */
-function shout(open, main, close, p, l, o = {}) {
-  const on = open === "h" ? 0.05 : open === "t" ? 0.03 : 0.0, glide = open === "y" ? "i" : open === "w" ? "w" : open === "hy" ? "i" : open === "hw" ? "w" : main;
-  const hs = open[0] === "h", st = hs ? 0.05 : on;
-  return voice({
-    len: l, v: [[0, glide], [st + 0.03, glide], [st + 0.1, main], [l * 0.65, main], [l, close]],
-    f0: [[0, p * 0.82], [st + l * 0.18, p * 1.12], [l * 0.5, p], [l, p * (o.end || 0.62)]],
-    amp: [[0, 0], [st, hs ? 0.05 : 0.2], [st + 0.025, 1], [l * 0.55, 0.85], [l * 0.86, 0.25], [l, 0]],
-    air: [[0, hs ? 1.6 : 0.2], [st + 0.02, hs ? 1.1 : 0.3], [st + 0.08, 0.22], [l * 0.7, 0.35], [l, o.puff || 0.5]],
-    tense: 0.75, rough: 0.07, hiss: open === "t" ? [["t", 0, 0.03, 0.5]] : [], ...o.more,
-  });
+  return s.room(0.035, 0.5);
 }
 
 // ---------------------------------------------------------------- all sounds: name -> list of variants
@@ -85,44 +87,46 @@ const STYLES = {
     hit: i => new Sound().tone({ len: 0.1, f: [250 + i * 8, 150], bend: 4, vol: 0.9, attack: 0.002, curve: 1.8 }).tone({ t: 0.09, len: 0.08, f: [230 + i * 8, 380], bend: 4, vol: 0.5, curve: 1.8 }).add(snap(1200, 0.016), 0, 0.3) },
 };
 const S = {
-  // ---- shouts with a punch: short
+  // ---- blowing out with a punch: very short, more air than voice
   atk_punch: [
-    () => shout("h", "a", "uh", 400, 0.24), () => shout("h", "uh", "uh", 345, 0.2), () => shout("hy", "A", "a", 430, 0.28), () => shout("y", "a", "uh", 415, 0.26),
-    () => shout("h", "e", "e", 390, 0.2), () => shout("h", "o", "o", 360, 0.23), () => shout("t", "a", "uh", 440, 0.22), () => shout("h", "a", "a", 480, 0.19, { end: 0.8 }),
-    () => shout("w", "a", "uh", 385, 0.27)],
-  // ---- shouts with a kick: longer and higher
+    () => grunt({ v: [[0, "uh"], [1, "uh"]], p: 300, len: 0.11, h: 0.03, press: 0.5, breath: 0.6, puff: 0.9 }), () => grunt({ v: [[0, "uh"], [0.4, "a"], [1, "uh"]], p: 335, len: 0.13, h: 0.035, press: 0.55, breath: 0.5, puff: 0.8 }),
+    () => grunt({ v: [[0, "e"], [1, "uh"]], p: 320, len: 0.1, h: 0.03, press: 0.45, breath: 0.65, puff: 0.9 }), () => grunt({ v: [[0, "o"], [1, "uh"]], p: 285, len: 0.12, press: 0.6, breath: 0.45, growl: 0.25, puff: 0.7 }),
+    () => grunt({ v: [[0, "a"], [1, "a"]], p: 360, len: 0.12, h: 0.04, press: 0.5, breath: 0.6, puff: 0.9 }), () => grunt({ v: [[0, "uh"], [1, "o"]], p: 310, len: 0.1, press: 0.65, breath: 0.4, growl: 0.3, puff: 0.6 }),
+    () => grunt({ v: [[0, "i"], [0.35, "A"], [1, "uh"]], p: 350, len: 0.14, h: 0.025, press: 0.55, breath: 0.5, puff: 0.7 }), () => grunt({ v: [[0, "uh"], [1, "e"]], p: 295, len: 0.09, h: 0.03, press: 0.5, breath: 0.7, puff: 1 })],
+  // ---- with a kick: the same, a little longer and higher
   atk_kick: [
-    // hi-yaaah!
-    () => voice({ len: 0.56, v: [[0, "i"], [0.13, "i"], [0.24, "a"], [0.4, "a"], [0.56, "uh"]], f0: [[0, 340], [0.1, 390], [0.16, 370], [0.27, 540], [0.42, 500], [0.56, 300]], amp: [[0, 0], [0.05, 0.1], [0.08, 0.8], [0.14, 0.45], [0.2, 1], [0.42, 0.9], [0.56, 0]], air: [[0, 1.5], [0.07, 0.8], [0.14, 0.3], [0.56, 0.4]], tense: 0.8, rough: 0.08 }),
-    () => shout("h", "a", "uh", 470, 0.44), () => shout("y", "a", "a", 490, 0.46, { more: { vib: 0.02, rate: 9 } }), () => shout("hw", "a", "uh", 450, 0.44),
-    // ha-tsah!
-    () => voice({ len: 0.46, v: [[0, "a"], [0.13, "a"], [0.2, "A"], [0.32, "a"], [0.46, "uh"]], f0: [[0, 350], [0.1, 380], [0.21, 500], [0.33, 470], [0.46, 300]], amp: [[0, 0], [0.045, 0.1], [0.07, 0.85], [0.115, 0.7], [0.13, 0], [0.19, 0], [0.215, 1], [0.34, 0.8], [0.46, 0]], air: [[0, 1.4], [0.06, 0.6], [0.12, 0.1], [0.2, 0.4], [0.46, 0.4]], tense: 0.8, hiss: [["ch", 0.13, 0.075, 0.42]] }),
-    // o-raah!
-    () => voice({ len: 0.5, v: [[0, "o"], [0.11, "o"], [0.14, "r"], [0.2, "a"], [0.36, "a"], [0.5, "uh"]], f0: [[0, 360], [0.12, 400], [0.22, 510], [0.36, 480], [0.5, 290]], amp: [[0, 0], [0.02, 0.8], [0.11, 0.75], [0.135, 0.2], [0.165, 0.9], [0.36, 0.95], [0.5, 0]], air: [[0, 0.2], [0.5, 0.4]], tense: 0.8, rough: 0.09 }),
-    () => shout("hy", "e", "a", 505, 0.42), () => shout("h", "o", "a", 440, 0.4, { end: 0.75 })],
-  // ---- being hit: ow, uh, a-ray, oof, eek, ah, ngh
+    () => grunt({ v: [[0, "uh"], [0.35, "a"], [1, "a"]], p: 380, len: 0.2, h: 0.04, press: 0.65, breath: 0.45, puff: 0.8, growl: 0.15 }), () => grunt({ v: [[0, "i"], [0.35, "a"], [1, "uh"]], p: 395, len: 0.23, h: 0.02, press: 0.65, breath: 0.4, puff: 0.7 }),
+    () => grunt({ v: [[0, "o"], [0.4, "a"], [1, "uh"]], p: 350, len: 0.2, press: 0.7, breath: 0.4, growl: 0.3, puff: 0.8 }), () => grunt({ v: [[0, "e"], [0.4, "A"], [1, "uh"]], p: 405, len: 0.19, h: 0.045, press: 0.6, breath: 0.5, puff: 0.9 }),
+    () => grunt({ v: [[0, "w"], [0.35, "a"], [1, "a"]], p: 370, len: 0.22, press: 0.65, breath: 0.4, puff: 0.7, growl: 0.2 }), () => grunt({ v: [[0, "uh"], [1, "uh"]], p: 340, len: 0.17, h: 0.04, press: 0.7, breath: 0.5, puff: 1, growl: 0.25 })],
+  // ---- being hit: the air is knocked out. uh, oof, ah, ow, ngh, eh, oh, hm
   ouch: [
-    () => voice({ len: 0.36, v: [[0, "a"], [0.14, "a"], [0.32, "u"], [0.36, "u"]], f0: [[0, 430], [0.06, 540], [0.2, 430], [0.36, 270]], amp: [[0, 0], [0.012, 1], [0.2, 0.8], [0.36, 0]], air: [[0, 0.3], [0.36, 0.4]], tense: 0.7, rough: 0.08 }),
-    () => shout("h", "uh", "uh", 330, 0.2, { end: 0.55, more: { rough: 0.12 } }),
-    // aray!
-    () => voice({ len: 0.46, v: [[0, "a"], [0.09, "a"], [0.115, "r"], [0.17, "a"], [0.28, "a"], [0.42, "i"], [0.46, "i"]], f0: [[0, 420], [0.1, 440], [0.2, 590], [0.32, 500], [0.46, 330]], amp: [[0, 0], [0.012, 0.8], [0.085, 0.75], [0.11, 0.15], [0.14, 0.95], [0.3, 0.9], [0.46, 0]], air: [[0, 0.2], [0.46, 0.3]], tense: 0.75 }),
-    () => voice({ len: 0.3, v: [[0, "u"], [0.12, "u"], [0.3, "w"]], f0: [[0, 330], [0.05, 390], [0.3, 220]], amp: [[0, 0], [0.012, 1], [0.12, 0.7], [0.17, 0]], air: [[0, 0.5], [0.12, 0.6], [0.3, 0]], tense: 0.55, hiss: [["f", 0.14, 0.13, 0.22]] }),
-    () => shout("", "i", "i", 610, 0.24, { end: 0.8, more: { tense: 0.6 } }), () => shout("h", "a", "uh", 520, 0.3, { end: 0.5, more: { rough: 0.12 } }),
-    () => voice({ len: 0.28, v: [[0, "n"], [0.1, "uh"], [0.28, "n"]], f0: [[0, 300], [0.08, 360], [0.28, 230]], amp: [[0, 0], [0.02, 0.9], [0.14, 0.9], [0.28, 0]], air: [[0, 0.2], [0.28, 0.5]], tense: 0.6, rough: 0.13 })],
-  // ---- flying through the air or knocked out
-  yell: [[600, 0.85], [660, 0.7], [540, 1.0]].map(([p, l], i) => () => voice({ len: l, v: [[0, ["w", "a", "o"][i]], [0.06, ["w", "a", "o"][i]], [0.18, "a"], [l * 0.7, "a"], [l, "uh"]], f0: [[0, p * 0.7], [0.14, p], [l * 0.4, p * 0.92], [l, p * 0.42]], amp: [[0, 0], [0.03, 0.7], [0.12, 1], [l * 0.7, 0.8], [l, 0]], air: [[0, 0.3], [l, 0.4]], vib: 0.035, rate: 8 + i, tense: 0.8, rough: 0.08 })),
-  // ---- lifting and throwing: nnng-HA!
-  effort: many(3, i => voice({ len: 0.42, v: [[0, "n"], [0.13, "n"], [0.2, ["a", "e", "uh"][i]], [0.42, "uh"]], f0: [[0, 290 + i * 20], [0.13, 330 + i * 20], [0.22, 460 - i * 25], [0.42, 280]], amp: [[0, 0], [0.03, 0.6], [0.13, 0.65], [0.18, 1], [0.28, 0.8], [0.42, 0]], air: [[0, 0.2], [0.15, 0.6], [0.42, 0.5]], tense: 0.7, rough: 0.11 })),
-  jump: many(4, i => shout("h", ["uh", "e", "o", "a"][i], ["uh", "e", "u", "a"][i], [420, 460, 400, 440][i], 0.15, { end: 1.15 }).add(new Sound().noise({ len: 0.16, f: [500, 1800], vol: 0.12, curve: 1.2, attack: 0.03 }))),
-  laugh: many(4, i => {
-    const s = new Sound(), v = ["a", "e", "i", "A"][i];
-    for (let k = 0; k < [5, 4, 5, 3][i]; k++) s.add(shout("h", v, v, [470, 440, 540, 400][i] * (1 - k * 0.045) * rr(0.97, 1.03), 0.13, { end: 0.85, puff: 0.9 }), k * [0.135, 0.15, 0.12, 0.17][i], 1 - k * 0.1);
-    return s;
+    () => grunt({ v: [[0, "uh"], [1, "uh"]], p: 345, len: 0.13, press: 0.6, breath: 0.5, growl: 0.25, fall: 0.6, puff: 0.9 }), () => grunt({ v: [[0, "o"], [0.5, "u"], [1, "w"]], p: 330, len: 0.19, press: 0.5, breath: 0.45, close: "f", fall: 0.62, puff: 0.5 }),
+    () => grunt({ v: [[0, "a"], [1, "uh"]], p: 430, len: 0.17, press: 0.6, breath: 0.4, fall: 0.58, rise: 1.18, puff: 0.7 }), () => grunt({ v: [[0, "a"], [0.35, "a"], [1, "w"]], p: 420, len: 0.24, press: 0.55, breath: 0.35, fall: 0.55, rise: 1.2, puff: 0.5 }),
+    () => grunt({ v: [[0, "n"], [0.3, "uh"], [1, "n"]], p: 310, len: 0.18, press: 0.7, breath: 0.3, growl: 0.4, close: "m", fall: 0.7, puff: 0.6 }), () => grunt({ v: [[0, "e"], [1, "uh"]], p: 395, len: 0.14, press: 0.55, breath: 0.5, fall: 0.62, puff: 0.9 }),
+    () => grunt({ v: [[0, "o"], [1, "o"]], p: 365, len: 0.17, press: 0.55, breath: 0.45, fall: 0.6, puff: 0.7, growl: 0.15 }), () => grunt({ v: [[0, "uh"], [0.4, "A"], [1, "uh"]], p: 460, len: 0.15, press: 0.5, breath: 0.5, fall: 0.62, rise: 1.2, puff: 0.8 }),
+    () => grunt({ v: [[0, "uh"], [1, "u"]], p: 300, len: 0.16, press: 0.65, breath: 0.45, growl: 0.35, fall: 0.66, close: "f", puff: 0.6 }), () => grunt({ v: [[0, "n"], [1, "n"]], p: 335, len: 0.13, press: 0.6, breath: 0.35, growl: 0.3, close: "m", fall: 0.72, puff: 0.5 })],
+  // ---- flying through the air or knocked out: waaah, falling
+  yell: [[470, 0.62, "w", -0.02], [520, 0.52, "a", 0.03], [430, 0.7, "o", 0]].map(([p, l, from, bend]) => () => grunt({ v: [[0, from], [0.2, "a"], [0.7, "a"], [1, "uh"]], p, len: l, press: 0.65, breath: 0.35, growl: 0.14, rise: 1.16, bend, fall: 0.42, attack: 0.03, peak: 0.2, puff: 0.7 })),
+  // ---- lifting and throwing: hnn-ah
+  effort: many(3, i => grunt({ v: [[0, "n"], [1, "uh"]], p: 285 + i * 18, len: 0.15, press: 0.75, breath: 0.25, growl: 0.4, close: "m", fall: 0.95, puff: 0.1 }).add(grunt({ v: [[0, "uh"], [0.4, ["a", "e", "uh"][i]], [1, "uh"]], p: 350 - i * 15, len: 0.18, press: 0.6, breath: 0.5, growl: 0.15, fall: 0.65, puff: 0.9 }), 0.13)),
+  // ---- hup!
+  jump: many(5, i => grunt({ v: [[0, ["uh", "o", "e", "uh", "a"][i]], [1, ["uh", "u", "uh", "e", "uh"][i]]], p: [330, 350, 370, 345, 390][i], len: 0.085 + i % 3 * 0.012, h: 0.03, press: 0.5, breath: 0.55, rise: 1.1, fall: 1.22, close: i % 2 ? "f" : "", puff: 0.6 })),
+  // ---- a giggle: every "ha" starts with air, the notes sink, the breath is caught at the end
+  laugh: many(5, i => {
+    const s = new Sound(), v = ["a", "uh", "A", "e", "a"][i], n = [5, 4, 6, 5, 3][i], gap = [0.175, 0.19, 0.155, 0.165, 0.21][i];
+    let t = 0;
+    for (let k = 0; k < n; k++) {
+      const up = k === 1 ? 1.1 : 1 - Math.max(0, k - 1) * 0.055;
+      s.add(grunt({ v: [[0, "uh"], [0.4, v], [1, "uh"]], p: [385, 360, 420, 400, 375][i] * up * rr(0.97, 1.03), len: 0.085 * rr(0.9, 1.15), h: 0.045, press: 0.42, breath: 0.65, rise: 1.08, fall: 0.84, puff: 1, growl: 0.06 }), t, (k ? 1 : 0.8) * (1 - Math.max(0, k - 1) * 0.13));
+      t += gap * rr(0.94, 1.07);
+    }
+    return s.add(breathe(0.2, [900, 1700], 0.16), t + 0.03);
   }),
+  // ---- sobbing: two or three caught breaths, then a trembling wail that sinks
   cry: many(4, i => {
-    const s = new Sound(), v = [["u", "u"], ["a", "uh"], ["uh", "u"], ["e", "e"]][i];
-    for (let k = 0; k < 3; k++) s.add(voice({ len: 0.34, v: [[0, v[0]], [0.34, v[1]]], f0: [[0, 430], [0.08, 520 - k * 30 + i * 15], [0.34, 330]], amp: [[0, 0], [0.05, 0.9], [0.2, 0.6], [0.34, 0]], air: [[0, 0.8], [0.34, 0.6]], vib: 0.06, rate: 7 + i, tense: 0.45, rough: 0.07 }), k * 0.36, 1 - k * 0.12);
-    return s;
+    const s = new Sound(), n = [2, 3, 2, 3][i]; let t = 0;
+    for (let k = 0; k < n; k++) { s.add(breathe(0.09, [1100, 1900], 0.3), t).add(grunt({ v: [[0, "n"], [1, "uh"]], p: 340 + k * 25, len: 0.07, press: 0.4, breath: 0.6, fall: 0.9, puff: 0.5 }), t + 0.07, 0.6); t += 0.17 * rr(0.9, 1.15); }
+    return s.add(grunt({ v: [[0, "uh"], [0.25, ["a", "uh", "u", "e"][i]], [0.75, ["uh", "u", "u", "uh"][i]], [1, "n"]], p: [400, 380, 360, 420][i], len: [0.62, 0.55, 0.7, 0.5][i], h: 0.04, press: 0.42, breath: 0.5, growl: 0.12, rise: 1.14, fall: 0.66, attack: 0.05, peak: 0.25, vib: 0.035, trem: 0.3, rate: 6.5 + i * 0.5, puff: 0.9 }), t + 0.02);
   }),
 
   // ---- blows
@@ -192,7 +196,7 @@ const S = {
   logo: [() => new Sound().noise({ len: 0.34, f: [500, 6500], q: 1.1, vol: 0.5, attack: 0.3, curve: 0.3 }).tone({ t: 0.34, len: 0.7, f: [210, 38], bend: 8, vol: 1.5, drive: 1.8, curve: 1.6 }).noise({ t: 0.34, len: 0.6, f: [6000, 900], q: 0.5, vol: 0.4, curve: 3 })
     .add(chord([D4, D4 * T(7), D4 * T(14), D4 * T(16), D4 * T(21)], 1.4, [[0, 6500], [0.3, 2600], [1.4, 600]], 1.6), 0.34, 0.9).room(0.32, 1.8)],
   // a llama that is not pleased: mmm-mehehehe
-  llama: many(3, i => voice({ len: 0.95, v: [[0, "n"], [0.1, "n"], [0.17, "e"], [0.6, "a"], [0.95, "uh"]], f0: [[0, 300 + i * 25], [0.15, 390 + i * 30], [0.5, 350 + i * 25], [0.95, 230]], amp: [[0, 0], [0.04, 0.5], [0.12, 0.6], [0.17, 1], [0.7, 0.75], [0.95, 0]], air: [[0, 0.1], [0.95, 0.5]], vib: 0.11, rate: 8.5 + i, tense: 0.85, rough: 0.12 }).room(0.12)),
+  llama: many(3, i => grunt({ v: [[0, "n"], [1, "n"]], p: 205 + i * 14, len: 0.3, size: 1.22, press: 0.55, breath: 0.2, growl: 0.2, fall: 1.15, close: "m", attack: 0.05, peak: 0.5, puff: 0.1 }).add(grunt({ v: [[0, "uh"], [0.2, "e"], [0.8, "A"], [1, "uh"]], p: 265 + i * 18, len: 0.62 + i * 0.05, size: 1.2, press: 0.7, breath: 0.35, growl: 0.22, rise: 1.14, fall: 0.66, attack: 0.03, peak: 0.25, vib: 0.045, trem: 0.55, rate: 11 + i, puff: 0.8 }), 0.27)),
 
   // ---- items
   ding: many(2, i => { const s = new Sound(), k = T(i * 2); [0, 4, 7, 12, 16].forEach((n, j) => s.struck({ t: j * 0.045, modes: [[D4 * 2 * k * T(n), 0.4, 0.22], [D4 * 4 * k * T(n) * 1.003, 0.16, 0.12]] })); return s.add(chord([D4 * k, D4 * k * T(7), D4 * k * T(16)], 0.8, [[0, 600], [0.3, 3200], [0.8, 700]], 1.2), 0, 0.5).room(0.34, 1.8); }),
@@ -203,7 +207,11 @@ const S = {
   balloon: many(3, i => new Sound().tone({ len: 0.34, f: [310 - i * 20, 105 - i * 6], bend: 4, vol: 1, curve: 1.7, fm: 1.3, ratio: 1.5 }).tone({ t: 0.02, len: 0.26, f: [520 + i * 40, 230], vol: 0.3, vib: 0.08, rate: 26 }).noise({ len: 0.05, f: [1500, 500], vol: 0.6 }).room(0.14)),
   steam: many(2, i => new Sound().noise({ len: 1.1, f: [6800 - i * 500, 3600], q: 0.5, vol: 0.8, attack: 0.03, curve: 1.5 }).noise({ len: 0.9, f: [1500, 700], q: 1.1, vol: 0.4, curve: 1.8, rough: 60 }).tone({ len: 0.12, f: [170, 60], vol: 0.6 }).room(0.16, 1.2)),
 };
+// The girl says everything in her own voice: ouch_g, laugh_g and so on.
+const SPOKEN = ["atk_punch", "atk_kick", "ouch", "yell", "effort", "jump", "laugh", "cry"];
+for (const n of SPOKEN) S[n + "_g"] = S[n].map(make => () => { who = GIRL; try { return make(); } finally { who = BOY; } });
 const LOUD = { atk_punch: 0.05, atk_kick: 0.052, ouch: 0.068, yell: 0.12, effort: 0.055, jump: 0.08, swing: 0.026, punch: 0.072, kick: 0.082, hit: 0.075, smash: 0.09, bonk: 0.06, rubber: 0.07, clunk: 0.065, rumble: 0.09, balloon: 0.13, count: 0.17, go: 0.24, tick: 0.07, win: 0.2, lose: 0.16, click: 0.075, back: 0.075, select: 0.075, confirm: 0.12, logo: 0.17, llama: 0.12, ding: 0.15, star: 0.17, zip: 0.14, drink: 0.13, surprise: 0.17, steam: 0.13, boing: 0.09, stone: 0.065, crack: 0.07, land: 0.06, ko: 0.13, throw: 0.1, drop: 0.13, grab: 0.13, laugh: 0.14, cry: 0.18, boom: 0.3, slam: 0.24, pickup: 0.15, heal: 0.16, shield: 0.15, respawn: 0.16, freeze: 0.16 };
+for (const n of SPOKEN) LOUD[n + "_g"] = LOUD[n];
 const TITLES = { count: "3, 2, 1", go: "GO!", tick: "Huling 10 segundo", win: "Panalo", lose: "Talo", click: "Pindot sa menu", back: "Bumalik", select: "Pumili", confirm: "Malaking button", logo: "Pagbukas ng laro", llama: "Llama", punch: "Suntok (recording)", kick: "Sipa (recording)", hit: "Tama ng ibinato (recording)", atk_punch: "Sigaw sa suntok", atk_kick: "Sigaw sa sipa", ouch: "Tinamaan", yell: "Tumilapon / na-K.O.", effort: "Bumuhat / naghagis", jump: "Talon", laugh: "Tawa", cry: "Iyak" };
 
 fs.mkdirSync(OUT, { recursive: true });

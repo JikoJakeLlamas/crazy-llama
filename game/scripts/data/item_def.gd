@@ -23,3 +23,7 @@ enum Effect { NONE, STUN, FREEZE, SLOW, SLIP, POOP, DIZZY, LAUNCH, HEAL, SPEED, 
 @export var amount := 0
 @export var bounce := 0.3
 @export var color := Color.WHITE
+
+## Something to fight with, and not a drink or a shield for yourself.
+func is_weapon() -> bool:
+	return kind != Kind.CONSUME and kind != Kind.TEAM_HEAL
