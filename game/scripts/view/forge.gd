@@ -59,13 +59,22 @@ func cyl(p: Vector3, s: Vector3, col: Color, r := Vector3.ZERO) -> Forge: return
 func cone(p: Vector3, s: Vector3, col: Color, r := Vector3.ZERO) -> Forge: return add("cone", p, s, col, r)
 func torus(p: Vector3, s: Vector3, col: Color, r := Vector3.ZERO) -> Forge: return add("torus", p, s, col, r)
 
-func build(skinned := false) -> ArrayMesh:
+## With a surface it is meant for arena.gdshader: see there.
+func build(skinned := false, surface := -1) -> ArrayMesh:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = v
 	a[Mesh.ARRAY_NORMAL] = n
 	a[Mesh.ARRAY_COLOR] = c
 	a[Mesh.ARRAY_INDEX] = idx
+	if surface >= 0:
+		var uv := PackedVector2Array()
+		for i in v.size():
+			c[i].a = surface * 4 / 255.0
+			var s := n[i].abs()
+			uv.append((Vector2(v[i].x, v[i].z) if s.y > maxf(s.x, s.z) else Vector2(v[i].z, -v[i].y) if s.x > s.z else Vector2(v[i].x, -v[i].y)) / 4.0)
+		a[Mesh.ARRAY_COLOR] = c
+		a[Mesh.ARRAY_TEX_UV] = uv
 	if skinned:
 		a[Mesh.ARRAY_BONES] = bones
 		a[Mesh.ARRAY_WEIGHTS] = weights

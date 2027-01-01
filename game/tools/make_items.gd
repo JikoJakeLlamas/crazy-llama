@@ -30,6 +30,8 @@ func _init() -> void:
 		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, a)
 		im.generate_lods(60.0, 25.0, [])
 		var path := "res://items/%02d.res" % t
+		var mesh := im.get_mesh()
+		mesh.set_meta("hull", ItemModels.hull(v))
 		var levels := range(im.get_surface_lod_count(0)).map(func(l): return im.get_surface_lod_indices(0, l).size() / 3)
-		print(path, " ", nv, " vertices ", ni / 3, " triangles, coarser ", levels, " ", error_string(ResourceSaver.save(im.get_mesh(), path, ResourceSaver.FLAG_COMPRESS)))
+		print(path, " ", nv, " vertices ", ni / 3, " triangles, coarser ", levels, " ", error_string(ResourceSaver.save(mesh, path, ResourceSaver.FLAG_COMPRESS)))
 	quit()

@@ -248,9 +248,9 @@ func world() -> void:
 	var cam := Camera3D.new()
 	add_child(cam)
 	cam.make_current()
-	var spots := [[Vector3(30, 0, 31), Vector3(13, 0, 30), Vector3(22, 0, 44), Vector3(10, 3.1, 10)], [Vector3(30, 0, 31), Vector3(30, 0, 19), Vector3(16, 0, 34), Vector3(13, 3.1, 9)],
-		[Vector3(30, 0, 30), Vector3(18, 0, 22), Vector3(30, 0, 44), Vector3(50, 3.1, 9)], [Vector3(18, 0, 26), Vector3(43, 0, 36), Vector3(30, 3.1, 6), Vector3(8, 0, 48)],
-		[Vector3(30, 0, 33), Vector3(30, 0, 21), Vector3(48, 0, 36), Vector3(30, 3.1, 6)]]
+	var spots := [[Vector3(27, 0, 38), Vector3(12, 0, 25), Vector3(20, 0, 30), Vector3(38, 5.6, 14)], [Vector3(36, 0, 36), Vector3(44, 0, 30), Vector3(20, 0, 42), Vector3(18, 4.2, 12)],
+		[Vector3(30, 0, 30), Vector3(18, 0, 22), Vector3(30, 0, 44), Vector3(50, 3.1, 9)], [Vector3(20, 0, 32), Vector3(26, 0, 22), Vector3(46, 3.2, 46), Vector3(12, 5.4, 16)],
+		[Vector3(30, 0, 30), Vector3(20, 0, 37), Vector3(51, 3.6, 16), Vector3(17, 5.35, 15)]]
 	for i in 5:
 		var g := Node3D.new()
 		add_child(g)

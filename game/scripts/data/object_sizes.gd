@@ -21,7 +21,7 @@ const METRES := {
 	13: [1.35, 1.22],    # Sticky Slime
 	14: [1.60, 1.44],    # Banana Peel
 	15: [1.24, 1.13],    # Tornado Bomb
-	16: [1.58, 1.42],    # Poop
+	16: [0.79, 0.71],    # Poop
 	17: [1.24, 1.13],    # Stink Bomb
 	18: [1.56, 1.40],    # Spring Boxing Glove
 	19: [1.38, 1.24],    # Water Balloon

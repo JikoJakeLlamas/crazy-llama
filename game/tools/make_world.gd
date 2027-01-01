@@ -1,33 +1,35 @@
 extends SceneTree
 ## Step 2 of 2: turns the raw files from world_from_blend.py into res://arenas/*.res.
-## The items of that file are no longer used, they come from make_items.gd.
-## The lava arena has more: textured surroundings, lava surfaces and the motion of what flies.
+## Large things around an arena become one mesh of each kind and a scene that says where they stand.
+## The lava arena has more: lava surfaces and the motion of what flies.
 ## godot --headless --path game -s res://tools/make_world.gd -- RAW_FOLDER
 
 func _init() -> void:
 	var dir: String = OS.get_cmdline_user_args()[0]
 	DirAccess.make_dir_recursive_absolute("res://arenas")
-	if FileAccess.file_exists(dir + "/a2_scenery.json"): _lava(dir)
+	for k in 5:
+		if FileAccess.file_exists(dir + "/a%d_scenery.json" % k): _around(dir, k)
 	for name in DirAccess.get_files_at(dir):
 		if not name.ends_with(".raw"): continue
 		var id := name.get_basename()
 		var f := FileAccess.open(dir + "/" + name, FileAccess.READ)
 		var nv := f.get_32()
 		var ni := f.get_32()
-		var d := f.get_buffer(nv * 40).to_float32_array()
+		var d := f.get_buffer(nv * 48).to_float32_array()
 		var idx := f.get_buffer(ni * 4).to_int32_array()
 		var v := PackedVector3Array()
 		var n := PackedVector3Array()
 		var c := PackedColorArray()
+		var uv := PackedVector2Array()
 		var box := AABB(Vector3(d[0], d[1], d[2]), Vector3.ZERO)
 		for i in nv:
-			var o := i * 10
+			var o := i * 12
 			v.append(Vector3(d[o], d[o + 1], d[o + 2]))
 			n.append(Vector3(d[o + 3], d[o + 4], d[o + 5]))
-			c.append(Color(d[o + 6], d[o + 7], d[o + 8], d[o + 9] / 8.0))     # alpha tells the shader what it is
+			c.append(Color(d[o + 6], d[o + 7], d[o + 8], d[o + 9] / 255.0))     # alpha tells the shader what it is: 4 x the surface + 0 plain, 1 ice, 2 lava, 3 glowing
+			uv.append(Vector2(d[o + 10], d[o + 11]))
 			box = box.expand(v[i])
-		if id.begins_with("i"): continue
-		elif "_part_" in id: _save("res://arenas/%s.res" % id, v, n, c, idx)
+		if "_part_" in id or "_prop_" in id: _save("res://arenas/%s.res" % id, v, n, c, uv, idx, "_prop_" in id)
 		else:
 			# Four quarters, so that what is far behind the camera is not drawn.
 			for q in 4:
@@ -39,53 +41,89 @@ func _init() -> void:
 				var v2 := PackedVector3Array()
 				var n2 := PackedVector3Array()
 				var c2 := PackedColorArray()
+				var uv2 := PackedVector2Array()
 				for k in part.size():
 					var i := part[k]
 					if not map.has(i):
 						map[i] = v2.size()
-						v2.append(v[i]); n2.append(n[i]); c2.append(c[i])
+						v2.append(v[i]); n2.append(n[i]); c2.append(c[i]); uv2.append(uv[i])
 					part[k] = map[i]
-				_save("res://arenas/%s_%d.res" % [id, q], v2, n2, c2, part)
+				_save("res://arenas/%s_%d.res" % [id, q], v2, n2, c2, uv2, part)
+	for k in 5: _shade(k)
 	quit()
 
-func _save(path: String, v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, idx: PackedInt32Array) -> void:
+## How much light reaches the ground: less next to what stands up, and under decks. Four points a metre.
+func _shade(k: int) -> void:
+	const SIZE := 240
+	var a := Arena.get_arena(k)
+	var high := PackedFloat32Array()
+	var roof := PackedFloat32Array()
+	for i in SIZE * SIZE:
+		var x := (i % SIZE + 0.5) / 4.0
+		var z := (i / SIZE + 0.5) / 4.0
+		var h := a.ground(x, z)
+		if a.boxed(x, z, h + 0.2, 1.0): h += 3.0
+		high.append(h)
+		var top := Arena.NONE
+		for o: Arena.Solid in a.decks.get(Arena.cell(x, z), []): top = maxf(top, o.height(x, z) - o.thick)
+		roof.append(1.0 if top > h + 0.5 else 0.0)
+	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_L8)
+	for i in SIZE * SIZE:
+		var x := i % SIZE
+		var z := i / SIZE
+		var dark := 0.0
+		var under := roof[i]
+		for r in 4:
+			for d in 12:
+				var far: float = [1.2, 2.8, 5.0, 8.0][r]
+				var j := clampi(z + roundi(sin(d * TAU / 12 + r) * far), 0, SIZE - 1) * SIZE + clampi(x + roundi(cos(d * TAU / 12 + r) * far), 0, SIZE - 1)
+				dark += clampf((high[j] - high[i] - 0.05) / (far * 0.25), 0.0, 1.0)
+				under += roof[j]
+		img.set_pixel(x, z, Color.WHITE * clampf(1.0 - dark / 48.0 * 1.05 - under / 49.0 * 0.30, 0.25, 1.0))
+	_picture(img, "a%d_shade.png" % k, 0)
+
+func _save(path: String, v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, uv: PackedVector2Array, idx: PackedInt32Array, lods := false) -> void:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = v
 	a[Mesh.ARRAY_NORMAL] = n
 	a[Mesh.ARRAY_COLOR] = c
+	a[Mesh.ARRAY_TEX_UV] = uv
 	a[Mesh.ARRAY_INDEX] = idx
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	var im := ImporterMesh.new()
+	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, a)
+	if lods: im.generate_lods(60.0, 25.0, [])
+	var m := im.get_mesh()
 	print(path, " ", v.size(), " vertices ", idx.size() / 3, " triangles ", error_string(ResourceSaver.save(m, path, ResourceSaver.FLAG_COMPRESS)))
 
-# ---------------------------------------------------------------- the lava arena
+# ---------------------------------------------------------------- around the arenas
 
 const IMPORT := "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n\n[deps]\n\n[params]\n\ncompress/mode=%d\ncompress/high_quality=false\nmipmaps/generate=true\ndetect_3d/compress_to=0\n"
 
-func _lava(dir: String) -> void:
+func _around(dir: String, k: int) -> void:
 	for name in DirAccess.get_files_at(dir):
+		if not name.begins_with("a%d_" % k): continue
 		if name.ends_with(".png"): _picture(Image.load_from_file(dir + "/" + name), name, 2)
 		elif name.ends_with(".tex"): _textured(dir + "/" + name, "res://arenas/%s.res" % name.get_basename(), not "trench" in name and not "fall" in name)
-	_picture(_cells(), "lava_cells.png", 0)
-	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "/a2_scenery.json"))
+	if k == 2: _picture(_cells(), "lava_cells.png", 0)
+	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "/a%d_scenery.json" % k))
 	var root := Node3D.new()
 	for q in info.places:
 		var mi := MeshInstance3D.new()
 		mi.name = "%s_%d" % [q[0], root.get_child_count()]
-		mi.mesh = load("res://arenas/a2_%s.res" % q[0])
 		mi.transform = Transform3D(Vector3(q[1], q[2], q[3]), Vector3(q[4], q[5], q[6]), Vector3(q[7], q[8], q[9]), Vector3(q[10], q[11], q[12]))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.set_meta("kind", q[0])
+		mi.set_meta("kind", q[0])       # the meshes are put in by arena_view.gd
 		root.add_child(mi)
 		mi.owner = root
 	var kinds := PackedInt32Array()
-	for k in info.kinds: kinds.append(int(k))
+	for q in info.get("kinds", []): kinds.append(int(q))
 	root.set_meta("kinds", kinds)
 	var scene := PackedScene.new()
 	scene.pack(root)
-	print("scenery ", root.get_child_count(), " ", error_string(ResourceSaver.save(scene, "res://arenas/a2_scenery.scn", ResourceSaver.FLAG_COMPRESS)))
+	print("scenery ", root.get_child_count(), " ", error_string(ResourceSaver.save(scene, "res://arenas/a%d_scenery.scn" % k, ResourceSaver.FLAG_COMPRESS)))
 	root.free()
+	if kinds.is_empty(): return
 	var motion := Image.create_from_data(int(info.steps), kinds.size(), false, Image.FORMAT_RGBAF, FileAccess.get_file_as_bytes(dir + "/a2_motion.bin"))
 	print("motion ", motion.get_size(), " ", error_string(ResourceSaver.save(motion, "res://arenas/a2_motion.res", ResourceSaver.FLAG_COMPRESS)))
 

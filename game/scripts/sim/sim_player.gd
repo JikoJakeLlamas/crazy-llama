@@ -30,7 +30,7 @@ var landed := false
 var energy := 1.0
 var tired := false     # ran until the bar was empty
 var running := false
-var poop_t := 0.0      # poop on the face: walks blind while this runs
+var poop_t := 0.0      # poop on the face: walks as usual but sees nothing while this runs
 # server only
 var hp := 100
 var ack := 0
@@ -102,7 +102,6 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 	_tire(mv, press, b)
 	if state == St.HELD or state == St.DEAD: return
 	mv = mv.limit_length(1.0)
-	if poop_t > 0.0: mv = _blind(mv, t)
 	var flat := Vector2(vel.x, vel.z)
 	var s := a.surface_at(pos) if on_floor else 0
 	var control := state == St.NORMAL or state == St.ATTACK
@@ -146,6 +145,13 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 		if dz != 0.0:
 			if _side_blocked(a, pos.x, pos.z + dz + signf(dz) * R, false): flat.y *= -0.4 if state == St.LAUNCH else 0.0; push.y = 0.0
 			else: pos.z += dz
+		var back := a.push_in(pos)
+		if back != Vector2.ZERO:
+			pos.x += back.x
+			pos.z += back.y
+			back = back.normalized()
+			flat -= back * minf(0.0, flat.dot(back)) * (1.4 if state == St.LAUNCH else 1.0)
+			push -= back * minf(0.0, push.dot(back)) * (1.4 if state == St.LAUNCH else 1.0)
 	# ease out of walls after falling along a ledge
 	for k in 4:
 		var o: Vector2 = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)][k]
@@ -184,7 +190,7 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 
 ## Running empties the bar, everything else fills it. Hands must be free of anything heavy, as for a dodge.
 func _tire(mv: Vector2, press: int, b: Balance) -> void:
-	running = press & Defs.B_RUN and state == St.NORMAL and can_dodge and not tired and poop_t <= 0.0 and mv.length() > 0.5
+	running = press & Defs.B_RUN and state == St.NORMAL and can_dodge and not tired and mv.length() > 0.5
 	if running:
 		energy = maxf(0.0, energy - DT / b.run_time)
 		tired = energy < 0.0001
@@ -192,15 +198,7 @@ func _tire(mv: Vector2, press: int, b: Balance) -> void:
 		energy = minf(1.0, energy + DT / b.energy_regen_time)
 		if energy >= b.run_again_energy: tired = false
 
-## Someone who cannot see staggers off course, and feels the way around even without being told to walk.
-## Only the match time and the slot decide how, so the client predicts exactly the same steps.
-func _blind(mv: Vector2, t: float) -> Vector2:
-	var w := t * 2.4 + slot * 1.7
-	var off := sin(w) * 0.95 + sin(w * 1.73 + 1.0) * 0.45
-	if mv.length() < 0.1: return Vector2.from_angle(slot * 2.4 + w * 0.45 + off) * 0.2
-	return mv.rotated(off) * (0.5 + 0.18 * sin(w * 2.9))
-
 func _side_blocked(a: Arena, x: float, z: float, along_x: bool) -> bool:
 	for o in [-0.26, 0.0, 0.26]:
-		if a.blocked(x + (0.0 if along_x else o), z + (o if along_x else 0.0), pos.y, H): return true
+		if a.blocked(x + (0.0 if along_x else o), z + (o if along_x else 0.0), pos.y, H, false): return true
 	return false

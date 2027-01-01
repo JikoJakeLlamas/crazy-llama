@@ -51,9 +51,12 @@ func _ready() -> void:
 	_run_button(g)
 	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
+	_on_the_floor(g)
+	_surfaces()
 	_disarm(g)
 	_volcano()
 	_avatars()
+	_lips()
 	_heads()
 	ok(Settings.emitters() >= 15 and g.fx.pool.size() == Settings.emitters(), "particle pool")
 	_results()
@@ -67,6 +70,51 @@ func _ready() -> void:
 	get_tree().quit(1 if fails else 0)
 
 ## A weapon that is knocked away flies from the hands to its place. Sizes come from the list. The badge replaces the text.
+## No object sinks into the floor: neither what waits to be picked up nor what was thrown, whichever way it lies.
+func _on_the_floor(g: GameView) -> void:
+	var was := g.arena
+	var lowest := func(n: MeshInstance3D) -> float:
+		var y := INF
+		for v: Vector3 in n.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]: y = minf(y, (n.transform * v).y)
+		return y
+	for i in 5:
+		g.arena = Arena.get_arena(i)
+		for t in range(1, 26):
+			var at := g.arena.item_spots[(t * 7 + i) % g.arena.item_spots.size()]
+			g._add_pickup(9000 + t, t, at)
+			var n: MeshInstance3D = g.pickups[9000 + t].node
+			ok(lowest.call(n) >= at.y + 0.05 and lowest.call(n) < at.y + 0.75, "item %d lies on the floor of arena %d: %.2f" % [t, i, lowest.call(n) - at.y])
+			n.queue_free()
+			g.pickups.erase(9000 + t)
+			for armed in [false, true]:
+				if armed and Defs.item(t).kind != ItemDef.Kind.TRAP: continue
+				var s := GameView.Snap.new()
+				s.projs = {7: [t, at + Vector3(0.3, 0, 0.2), armed]}
+				var from := GameView.Snap.new()
+				from.projs = {7: [t, at, armed]}
+				for k in [0.0, 0.3, 0.7, 1.0]: g._projectiles(from, s, k)
+				g._projectiles(s, s, 1.0)
+				var floor_y := g.arena.floor_at(at.x + 0.3, at.z + 0.2, at.y, g.clock)
+				var low: float = lowest.call(g.projs[7])
+				ok(low >= floor_y - 0.06, "thrown item %d does not sink into arena %d: %.2f" % [t, i, low - floor_y])
+				g.projs[7].queue_free()
+				g.projs.clear()
+	g.arena = was
+
+## Every arena has a surface on everything, and a map of the shade on its ground.
+func _surfaces() -> void:
+	var s: TextureLayered = load("res://arenas/surfaces.png")
+	ok(s and s.get_layers() == 16 and s.get_width() == 512, "the 16 surfaces")
+	for i in 5:
+		var kinds := {}
+		for part in ["floor", "solid"]:
+			for q in 4:
+				var a: Array = load("res://arenas/a%d_%s_%d.res" % [i, part, q]).surface_get_arrays(0)
+				ok(a[Mesh.ARRAY_TEX_UV] != null and a[Mesh.ARRAY_TEX_UV].size() == a[Mesh.ARRAY_VERTEX].size(), "arena %d %s %d can carry a surface" % [i, part, q])
+				for c: Color in a[Mesh.ARRAY_COLOR]: kinds[roundi(c.a * 255.0) >> 2] = true
+		ok(kinds.size() >= 3, "arena %d is made of several materials: %s" % [i, kinds.keys()])
+		ok(load("res://arenas/a%d_shade.png" % i) != null, "shade of arena %d" % i)
+
 func _disarm(g: GameView) -> void:
 	ok(ObjectSizes.METRES.size() == 25, "a size for every object")
 	for t in range(1, 26):
@@ -135,6 +183,25 @@ func _heads() -> void:
 					var hit := t.intersect_ray(middle, d)
 					if hit.is_empty() or hit.position.distance_to(middle) > 0.5: holes += 1
 				ok(holes == 0, "hairdo %d of %s: %d of 400 directions look out of the head" % [hair, ["men", "women"][g], holes])
+
+## The lips rest closed, whatever mouth is chosen, and open for a shout.
+func _lips() -> void:
+	for g in 2:
+		for m in Avatar.COUNT[Avatar.MOUTH]:
+			var r := Rig.new()
+			add_child(r)
+			r.set_character(Avatar.with(Avatar.with(0, Avatar.GENDER, g), Avatar.MOUTH, m), false)
+			r._idle_at = 999.0
+			var gap := func() -> float: return r.rest[Rig.B.MOUTH].y - r.rest[Rig.B.HEAD].y - r.skel.get_bone_pose_position(Rig.B.MOUTH).y
+			for i in 30: r.animate(1.0 / 30)
+			ok(is_zero_approx(gap.call()), "mouth %d of %s rests closed" % [m, ["men", "women"][g]])
+			r.state = SimPlayer.St.LAUNCH
+			for i in 12: r.animate(1.0 / 30)
+			ok(gap.call() > 0.03, "mouth %d of %s shouts in the air" % [m, ["men", "women"][g]])
+			r.state = SimPlayer.St.NORMAL
+			for i in 30: r.animate(1.0 / 30)
+			ok(is_zero_approx(gap.call()), "mouth %d of %s closes again" % [m, ["men", "women"][g]])
+			r.free()
 
 func _avatars() -> void:
 	for g in 2:

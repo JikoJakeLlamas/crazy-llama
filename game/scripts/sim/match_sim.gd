@@ -624,7 +624,7 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 		v.vel = Vector3(knock.x, v.vel.y, knock.z)
 		if secs > 0.0:
 			v.state = St.STUN
-			v.state_t = secs
+			v.state_t = secs if effect == E.NONE else bal.flinch_time      # poop lasts for seconds, but it does not hold the feet
 	return true
 
 func _knock_out(v: SimPlayer) -> void:
@@ -693,7 +693,7 @@ func _hazards(p: SimPlayer) -> void:
 		p.hazard_cd = bal.hazard_cooldown
 		_hurt(p, -1, bal.hazard_light, Vector3.ZERO, E.NONE, 0.0, 51)
 		return
-	if not arena.is_danger(p.pos) and p.pos.y > 2.0: return
+	if arena.danger[Arena.cell(p.pos.x, p.pos.z)] * 0.1 + 0.7 < p.pos.y: return
 	for h in arena.hazards:
 		if h.touches(p.pos, time):
 			p.hazard_cd = bal.hazard_cooldown

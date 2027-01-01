@@ -36,7 +36,8 @@ var _idle := 0
 var _idle_t := 0.0
 var _squash := 0.0
 var _hurt := 0.0
-var _frown := 0.0       # 0 grins, 1 has the corners of the mouth down
+var _mood := 0.0        # corners of the mouth: -1 down, 1 up
+var _open := 0.0        # the mouth: 0 closed, 1 shouts
 var _pick := 9.0
 var _throw := 9.0
 var _state_t := 0.0
@@ -186,14 +187,17 @@ func animate(dt: float) -> void:
 			skel.set_bone_pose_rotation(i, Quaternion.from_euler(_cur[i]))
 	# The face is painted on one mesh. Soft bones squash, turn and bend its parts.
 	skel.set_bone_pose_scale(B.EYES, Vector3(1, maxf(eyes, 0.1), 1))
-	# The modelled mouth is a grin. Worried faces pull its corners down into a frown.
-	_frown = move_toward(_frown, 1.0 if brow < -0.5 else 0.0, dt * 8.0)
-	var wide := Vector3(lerpf(1.0, mouth.x, 0.4), 1.0 + (mouth.y - 1.0) * 0.32, 1.0)
+	# The lips rest closed. MOUTH is the lower lip and opens them, SMILE holds both corners.
+	_open = move_toward(_open, clampf((mouth.y - 1.0) * 0.5, 0.0, 1.0), dt * 9.0)
+	_mood = move_toward(_mood, -1.0 if brow < -0.5 else 1.0 if _open > 0.3 and brow < 0.5 and mouth.x > 1.1 else 0.0, dt * 8.0)
+	var wide := Vector3(lerpf(1.0, mouth.x, 0.4) * (1.0 - 0.18 * _open), 1, 1)
 	var at := rest[B.MOUTH] - rest[B.HEAD]
 	skel.set_bone_pose_scale(B.MOUTH, wide)
 	skel.set_bone_pose_scale(B.SMILE, wide)
-	skel.set_bone_pose_position(B.MOUTH, at + Vector3(0, 0.012 * _frown, 0))
-	skel.set_bone_pose_position(B.SMILE, at - Vector3(0, 0.05 * _frown, 0))
+	# Her chin runs back, his does not: the lip must not sink into it.
+	var back := -0.2 if Avatar.pick(chr, Avatar.GENDER) == 1 else 0.1
+	skel.set_bone_pose_position(B.MOUTH, at + Vector3(0, -1, back) * 0.04 * _open)
+	skel.set_bone_pose_position(B.SMILE, at + Vector3(0, _mood * (0.011 if _mood > 0.0 else 0.015), 0))
 	brow_y = 0.02 if eyes > 1.2 else 0.0
 	for b in [B.BROW_L, B.BROW_R]: skel.set_bone_pose_position(b, rest[b] - rest[B.HEAD] + Vector3(0, brow_y, 0))
 	_squash = maxf(0.0, _squash - dt * 4.5)
@@ -222,8 +226,6 @@ func _grope() -> void:
 		return
 	var sweep := sin(t * 3.1)
 	_set_pose(B.HEAD, -0.12, sin(t * 2.3) * 0.6, sin(t * 1.7) * 0.16)
-	_tgt[B.HIPS] += Vector3(0, 0, sin(t * 2.6) * 0.1)
-	_tgt[B.LEG_L].z += 0.16; _tgt[B.LEG_R].z -= 0.16
 	var heavy := held_item > 0 and Defs.item(held_item).heavy
 	if holding or heavy or atk_t < 0.45 or _throw < 0.3 or _pick < 0.28: return
 	_set_pose(B.CHEST, 0.1, sweep * 0.25, sin(t * 2.6) * -0.1)

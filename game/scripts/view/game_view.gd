@@ -126,10 +126,11 @@ func _lights() -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.85, 0.9, 1.0)
 	e.ambient_light_energy = 0.36
-	if arena.index == 2 and q == 0:
-		# Without shadows the sun is added before the colours are encoded, which comes out darker. The dark floor cannot spare that.
-		sun.light_energy *= 2.1
-		e.ambient_light_energy *= 2.1
+	if q == 0:
+		# Without shadows the sun is added before the colours are encoded, which comes out darker.
+		# This is for people and objects only. The arenas have a light of their own then: light.gdshaderinc.
+		sun.light_energy *= 1.42
+		e.ambient_light_energy *= 1.42
 	_env.environment = e
 	add_child(_env)
 
@@ -360,11 +361,10 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 			n.position = d[1]
 		var from: Vector3 = a.projs[id][1] if a.projs.has(id) else d[1]
 		var p := from.lerp(d[1], k)
-		var mv := p - n.position
+		var mv := (p - n.position) * Vector3(1, 0, 1)      # the picture may be higher than the rule, on the floor
 		var def := Defs.item(d[0])
 		var big := ObjectSizes.held(d[0])
-		var half := (0.75 if d[0] == 10 else 0.3) * big
-		n.position = Vector3(p.x, maxf(p.y, arena.floor_at(p.x, p.z, p.y, clock) + (half if not d[2] else 0.12 * big)), p.z)
+		n.position = Vector3(p.x, maxf(p.y, _under(p, big * 0.25) + ItemModels.below(n.mesh, n.basis)), p.z)
 		if d[2]:
 			if d[0] == 13 and not n.has_meta("down"):
 				n.set_meta("down", true)
@@ -372,7 +372,8 @@ func _projectiles(a: Snap, b: Snap, k: float) -> void:
 				_show("sticky_slime", n.position - Vector3(0, 0.1, 0))
 			n.rotation = Vector3.ZERO
 			n.scale = Vector3(1.9, 1.0, 1.9) if d[0] == 13 else Vector3.ONE * big
-			if d[0] == 20: n.position.y = p.y + 0.55 + sin(clock * 3.0) * 0.08; n.rotation.y = clock * 1.6
+			n.position.y = _under(p, big * 0.25) + (0.03 if d[0] == 13 else ItemModels.below(n.mesh, n.basis))
+			if d[0] == 20: n.position.y += 0.1 + sin(clock * 3.0) * 0.08; n.rotation.y = clock * 1.6
 		elif d[0] == 2:
 			if mv.length() > 0.01:
 				n.look_at(n.position - Vector3(mv.x, 0.0001, mv.z))
@@ -424,10 +425,34 @@ func _add_pickup(id: int, type: int, pos: Vector3) -> void:
 	var n := MeshInstance3D.new()
 	n.mesh = ItemModels.mesh(type)
 	n.scale = Vector3.ONE * ObjectSizes.lying(type)
-	var lift := maxf(0.55, 0.08 - n.mesh.get_aabb().position.y * n.scale.y)      # big ones do not sink into the floor
+	# It hovers just above the floor, whatever its shape, and keeps clear of walls. Only the picture moves, not the rule.
+	var wide := n.mesh.get_aabb().size * n.scale * 0.5
+	pos = _clear(pos, maxf(wide.x, wide.z))
+	pos.y = _under(pos, maxf(wide.x, wide.z) * 0.8)
+	var lift := 0.14 + ItemModels.below(n.mesh, n.basis)
 	n.position = pos + Vector3.UP * lift
 	add_child(n)
 	pickups[id] = {"node": n, "type": type, "pos": pos, "lift": lift}
+
+## The highest floor beneath something that reaches this far to all sides, so that it does not stick in a ramp or a step.
+func _under(at: Vector3, reach: float) -> float:
+	var h := arena.floor_at(at.x, at.z, at.y + 0.05, clock)
+	for k in 6:
+		var q := Vector2.from_angle(k * TAU / 6) * reach
+		h = maxf(h, arena.floor_at(at.x + q.x, at.z + q.y, at.y + 0.05, clock))
+	return h
+
+## Moves it away from walls and posts it would reach into.
+func _clear(at: Vector3, reach: float) -> Vector3:
+	for again in 3:
+		var push := Vector2.ZERO
+		for k in 12:
+			var q := Vector2.from_angle(k * TAU / 12)
+			if arena.solid(Vector3(at.x + q.x * reach, at.y + 0.56, at.z + q.y * reach)): push -= q
+		if push.length() < 0.5: break
+		push = push.normalized() * 0.2
+		at += Vector3(push.x, 0, push.y)
+	return at
 
 func _mine(a: int, b := -9) -> bool:
 	return a == me or b == me

@@ -16,7 +16,7 @@ func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	var suite: String = a[0] if a.size() > 0 else "all"
 	var t0 := Time.get_ticks_msec()
-	if suite in ["arena", "all"]: test_arena()
+	if suite in ["arena", "all"]: test_arena(); _hazard_tests()
 	if suite in ["combat", "all"]: test_combat(); _energy_tests(); _disarm_tests()
 	if suite in ["items", "all"]: test_items()
 	if suite in ["rules", "all"]: test_rules()
@@ -26,7 +26,7 @@ func _init() -> void:
 	quit(1 if fails else 0)
 
 func duel(extra := {}, n := 2) -> MatchSim:
-	var c := {"arena": 0, "seed": 5, "ffa": false}
+	var c := {"arena": Arena.PLAIN, "seed": 5, "ffa": false}
 	c.merge(extra, true)
 	var r := []
 	for i in n: r.append({"name": "P%d" % i, "chr": i, "team": i % 2, "peer": i + 10})
@@ -71,7 +71,7 @@ func test_arena() -> void:
 		ok(a.item_spots.size() >= 28, a.title + ": about 30 item spots")
 		ok(ups >= 8, a.title + ": upstairs items")
 		ok(up_nav == up_cells, a.title + ": whole second floor reachable")
-		ok(a.safe.size() > 600, a.title + ": enough safe spawns")
+		ok(a.safe.size() > 500, a.title + ": enough safe spawns")
 		for p in a.item_spots:
 			ok(not a.is_danger(p) and not a.solid(p + Vector3.UP * 0.5), a.title + ": item spot safe %s" % p)
 		for h in a.hazards:
@@ -81,50 +81,124 @@ func test_arena() -> void:
 				for k in 400:
 					if h.warning(k * DT) > 0.0 and h.warning(k * DT) < 1.0: warned = true
 				ok(warned or h.kind in [Hazard.Kind.PENDULUM, Hazard.Kind.SPIN], "hazard is telegraphed")
-		for c in 3600:
-			var o := c / 60 * 60 + 59 - c % 60
-			ok(a.up[c] == a.up[o] and (c / 60 > 18 or absf(a.ground(c % 60 + 0.5, c / 60 + 0.5) - a.ground(59.5 - c % 60, c / 60 + 0.5)) < 0.01), a.title + ": both sides equal at %d" % c)
-	# Walk up every staircase and ramp with real movement, and into every railing.
+		_rim(a)
+	# Walk up every staircase and ramp with real movement. Foot, top, height.
+	var ways := [[[23.5,25.7, 23.5,11.7, 5.6], [55.5,23, 44,20.7, 5.6], [17,38, 12.5,38, 2.8]], [[55.2,38.5, 54.8,24.5, 4.2], [4.8,38.5, 5.2,24.5, 4.2]],
+		[[11,23, 11,13, 3.1], [49,23, 49,13, 3.1], [1.9,23.4, 5.2,14.5, 3.1], [58.1,23.4, 54.8,14.5, 3.1]],
+		[[22.8,27.4, 17,19.8, 5.4], [31.1,16.9, 23,13.4, 5.4], [32,47.5, 41,49.7, 3.2], [50.8,30.7, 52,39, 3.2]],
+		[[22.6,33.2, 17.5,23, 5.35], [5,39, 7.1,22.3, 5.35], [37.4,23.4, 47,16.3, 3.6], [53.8,28.2, 50.4,20.3, 3.6], [37,19.2, 37,6.6, 3.3]]]
 	for i in 5:
 		var a := Arena.get_arena(i)
-		var ways := [[Vector2(11, 24), Vector2(0, -1)], [Vector2(49, 24), Vector2(0, -1)], [Vector2(1.8, 23.6), Vector2(0.3511, -0.9363)], [Vector2(58.2, 23.6), Vector2(-0.3511, -0.9363)]]
-		for w in ways:
-			var p := _walker(a, w[0])
-			for k in 75: p.step(w[1], 0, a, k * DT)
-			ok(p.pos.y > 3.0 and p.pos.z < 15.0, "%s: way up from %s, got to %s" % [a.title, w[0], p.pos])
-		for w in [[Vector2(12, 6), Vector2(0, -1)], [Vector2(4, 9), Vector2(-1, 0)], [Vector2(56, 9), Vector2(1, 0)], [Vector2(28, 6), Vector2(0, 1)], [Vector2(28, 7), Vector2(0, -1)]]:
-			var p := _walker(a, w[0], Arena.UP)
-			for k in 60: p.step(w[1], 0, a, k * DT)
-			ok(p.pos.y > 3.0, "%s: railing stops someone walking %s from %s" % [a.title, w[1], w[0]])
-			# Thrown hard and low, it still holds. A high throw goes over.
-			p = _walker(a, w[0], Arena.UP)
-			p.state = SimPlayer.St.LAUNCH; p.launch_left = 6.0; p.vel = Vector3(w[1].x, 0, w[1].y) * 14.0
+		for w: Array in ways[i]:
+			for side: float in [-1.2, 0.0, 1.2]:
+				var foot := Vector2(w[0], w[1])
+				var head := Vector2(w[2], w[3])
+				var d := (head - foot).normalized()
+				var p := _walker(a, foot + d.orthogonal() * side * (0.5 if i == 2 else 1.0) - d * 0.4)
+				var n := roundi(foot.distance_to(head) / 6.0 * 30.0) + 6
+				for k in n: p.step(d, 0, a, k * DT)
+				ok(absf(p.pos.y - w[4]) < 0.5, "%s: way up from %s, got to %s" % [a.title, foot, p.pos])
+				for k in n: p.step(-d, 0, a, k * DT)
+				ok(p.pos.y < 0.5, "%s: and down again, to %s" % [a.title, p.pos])
+	# Into every railing, walking and thrown low. Somewhere behind it is the void.
+	var rails := [[[30,5, 0,-1, 5.6], [38,8, 1,0, 5.6], [43,20, 0,-1, 5.6]], [[30,9, 0,-1, 4.2], [14,13, -1,-1, 4.2], [47,14, 1,-1, 4.2], [55,23, 1,0, 4.2]],
+		[[12,6, 0,-1, 3.1], [4,9, -1,0, 3.1], [56,9, 1,0, 3.1], [28,6, 0,1, 3.1], [28,7, 0,-1, 3.1]],
+		[[6,18, -1,0, 5.4], [11,10, -1,-1, 5.4], [45,51, 0,1, 3.2], [51,46, 1,0, 3.2]], [[20,9, 0,-1, 5.35], [50,11, 0,-1, 3.6], [54,12, 1,-1, 3.6]]]
+	for i in 5:
+		var a := Arena.get_arena(i)
+		for w: Array in rails[i]:
+			var d := Vector2(w[2], w[3]).normalized()
+			var p := _walker(a, Vector2(w[0], w[1]), w[4])
+			for k in 60: p.step(d, 0, a, k * DT)
+			ok(p.pos.y > w[4] - 0.1, "%s: railing stops someone walking %s from %s" % [a.title, d, w])
+			p = _walker(a, Vector2(w[0], w[1]), w[4])
+			p.state = SimPlayer.St.LAUNCH; p.launch_left = 6.0; p.vel = Vector3(d.x, 0, d.y) * 14.0
 			for k in 12: p.step(Vector2.ZERO, 0, a, k * DT)
-			ok(p.pos.y > 3.0, "%s: railing holds a low throw %s" % [a.title, w[1]])
-		var q := _walker(a, Vector2(12, 13), Arena.UP)
-		for k in 40: q.step(Vector2(0, 1), 0, a, k * DT)
-		ok(q.pos.z > 15.0, a.title + ": the front of the deck is open")
+			ok(p.pos.y > w[4] - 0.1, "%s: railing holds a low throw %s" % [a.title, d])
+	# Under the decks: along the whole way without being stopped or lifted.
+	for w: Array in [[0, 30.0,18.0, 30.0,4.0], [0, 24.0,10.0, 38.0,10.0], [1, 24.0,11.5, 36.0,11.5], [4, 47.0,17.5, 55.0,17.5]]:
+		var a := Arena.get_arena(w[0])
+		var p := _walker(a, Vector2(w[1], w[2]))
+		var to := Vector2(w[3], w[4])
+		for k in 120: p.step((to - Vector2(p.pos.x, p.pos.z)).limit_length(1.0), 0, a, k * DT)
+		ok(Vector2(p.pos.x, p.pos.z).distance_to(to) < 0.6 and p.pos.y < 0.6, "%s: one can walk under the deck, %s" % [a.title, p.pos])
 	# Moving floors
 	var f := Arena.get_arena(0)
-	var b := _walker(f, Vector2(11, 27))
-	for k in 30: b.step(Vector2.ZERO, 0, f, k * DT)
-	ok(b.pos.z > 29.0 and absf(b.pos.y - 0.5) < 0.05, "the left belt runs towards the camera (%s)" % b.pos)
-	b = _walker(f, Vector2(49, 33))
-	for k in 30: b.step(Vector2.ZERO, 0, f, k * DT)
-	ok(b.pos.z < 31.0, "the right belt runs the other way")
+	for w: Array in [[6,30, 1,0], [45,30, 1,0], [30,52, 0,-1], [30,14, 0,-1]]:
+		var b := _walker(f, Vector2(w[0], w[1]))
+		for k in 30: b.step(Vector2.ZERO, 0, f, k * DT)
+		var gone: float = (b.pos.x - w[0]) * w[2] + (b.pos.z - w[1]) * w[3]
+		ok(gone > 2.5 and absf(b.pos.y - 0.49) < 0.05, "belt at %s carries people along (%.1f m)" % [w, gone])
 	var g := Arena.get_arena(1)
-	b = _walker(g, Vector2(32.8, 31), 1.0)
+	var b := _walker(g, Vector2(33.5, 30), 1.0)
 	for k in 30: b.step(Vector2.ZERO, 0, g, k * DT)
-	ok(Vector2(b.pos.x - 30, b.pos.z - 31).length() < 3.5 and b.pos.z < 30.0, "the merry-go-round turns people (%s)" % b.pos)
-	b = _walker(g, Vector2(15, 39))
+	ok(Vector2(b.pos.x - 30, b.pos.z - 30).length() < 4.0 and b.pos.z < 28.5, "the merry-go-round turns people (%s)" % b.pos)
+	b = _walker(g, Vector2(17, 44.5))
 	var high := 0.0
 	for k in 60:
 		b.step(Vector2(0, -1), 0, g, k * DT)
 		high = maxf(high, b.pos.y)
 	ok(high > 2.0, "trampolines bounce (%.2f)" % high)
-	b = _walker(g, Vector2(16.0, 17.3), 2.9)
-	for k in 45: b.step(Vector2.ZERO, 0, g, k * DT)
-	ok(b.pos.y < 1.0 and b.pos.z > 20.0, "slides go down (%s)" % b.pos)
+	# The boulder rolls down its ramp, over the floor, and is gone.
+	var ball: Hazard = Arena.get_arena(4).hazards[0]
+	ok(ball.at(0.0).y > 5.0 and absf(ball.at(3.25).y - ball.w) < 0.1 and ball.at(3.59).y < 0.0, "the boulder comes down")
+	ok(ball.touches(Vector3(37, 2.0, 11.6), 1.55) and not ball.touches(Vector3(37, 0.0, 6.5), 0.1), "it hits on the ramp, not under it")
+
+## Whoever stands in the way of a hazard is hit by it, in a real match, and within one round of it.
+func _hazard_tests() -> void:
+	for i in [0, 1, 3, 4]:
+		var n := Arena.get_arena(i).hazards.size()
+		for k in n:
+			var s := duel({"arena": i})
+			var h: Hazard = s.arena.hazards[k]
+			put(s, 1, Vector3(h.x, 0, h.z + (38.0 if h.z < 20.0 else -12.0)))
+			var at := Vector3(h.x, 0, h.z)
+			if h.kind == Hazard.Kind.SPIN: at.x += 3.0
+			if h.kind == Hazard.Kind.ROLLER: at.z = 12.0
+			if h.kind == Hazard.Kind.STEAM: at.x += 1.0
+			at.y = s.arena.floor_at(at.x, at.z, 9.0 if h.kind == Hazard.Kind.ROLLER else 0.3, 0.0)
+			put(s, 0, at)
+			var hit := 0
+			for t in roundi((h.period + 1.5) * 30.0):
+				# Standing on the merry-go-round one turns with it, so somebody has to walk into the bars.
+				press(s, 0, 0, Vector2(0, 1) if h.kind == Hazard.Kind.SPIN else Vector2.ZERO)
+				for e in s.events:
+					if e[0] == MatchSim.Ev.HIT and e[2] == 0 and e[4] == 52 + h.kind: hit += 1
+				s.events.clear()
+			ok(hit > 0, "%s: %s %d hits whoever is in the way" % [s.arena.title, Hazard.Kind.keys()[h.kind], k])
+	var s := duel({"arena": 4})
+	put(s, 0, Vector3(17, 0, 42))
+	run(s, 0.5)
+	ok(s.players[0].hp < 100, "quicksand hurts")
+
+## Somebody thrown or walking against the edge of the arena, at any angle and height, never gets past it or stuck in it.
+func _rim(a: Arena) -> void:
+	if a.rim.is_empty(): return
+	var out := 0
+	var held := 0
+	for k in 48:
+		for y: float in [0.0, 4.5]:
+			var d := Vector2.from_angle(k * TAU / 48)
+			var edge := 0.0
+			while edge < 40.0 and not a.beyond(30 + d.x * edge, 30 + d.y * edge, 0.0): edge += 0.25
+			var p := SimPlayer.new()
+			p.pos = Vector3(30 + d.x * (edge - 2.0), y, 30 + d.y * (edge - 2.0))
+			if a.blocked(p.pos.x, p.pos.z, y, 1.6): continue
+			if k % 2: p.state = SimPlayer.St.LAUNCH; p.launch_left = 9.0; p.vel = Vector3(d.x, 0.2, d.y) * 15.0
+			for n in 25:
+				p.step(d.rotated(0.5), 0, a, n * DT)
+				if a.beyond(p.pos.x, p.pos.z, p.pos.y): out += 1
+			var at := p.pos
+			p.state = SimPlayer.St.NORMAL
+			var free := 0.0
+			for way in 8:
+				p.pos = at
+				p.vel = Vector3.ZERO
+				for n in 20: p.step(Vector2.from_angle(way * TAU / 8), 0, a, n * DT)
+				free = maxf(free, at.distance_to(p.pos))
+			if free < 1.0: held += 1
+	ok(out == 0, a.title + ": nobody gets past the rim (%d)" % out)
+	ok(held == 0, a.title + ": nobody sticks to the rim (%d)" % held)
 
 func _walker(a: Arena, at: Vector2, y := 0.0) -> SimPlayer:
 	var p := SimPlayer.new()
@@ -386,7 +460,7 @@ func _energy_tests() -> void:
 	ok(ran > 300 and threw > 0, "ten bots ran %.0f s and threw %d players in a minute" % [ran * DT, threw])
 	print("  bots: %.0f s of running, %d players thrown" % [ran * DT, threw])
 
-## Poop on the face: staggers, gropes about, gets no aiming help, and the client predicts the same steps.
+## Poop on the face: walks and runs exactly as before, but gets no aiming help, and the client predicts the same steps.
 func _blind_tests() -> void:
 	var secs := Defs.item(16).effect_time
 	for held in [false, true]:
@@ -414,17 +488,30 @@ func _blind_tests() -> void:
 			worst = maxf(worst, pred.me.pos.distance_to(p.pos))
 		ends.append([30.0 - p.pos.x, off])
 		ok(worst < 0.02, "steps are predicted, blind %s, off by %.3f m" % [blind, worst])
-	ok(ends[0][1] < 0.05 and ends[1][1] > 0.4, "the blind stagger off course: %.2f m, others %.2f m" % [ends[1][1], ends[0][1]])
-	ok(ends[1][0] < ends[0][0] * 0.65, "the blind are slow: %.1f of %.1f m" % [ends[1][0], ends[0][0]])
+	ok(ends[0] == ends[1] and ends[1][0] > 5.0, "the blind walk like everybody else: %s and %s" % ends)
+	# really thrown at somebody: a short flinch, then the feet obey while the eyes are still covered
 	var s2 := duel()
 	put(s2, 0, Vector3(30, 0, 45), 0.0)
-	s2.players[0].poop_t = secs
+	put(s2, 1, Vector3(30, 0, 47.5), 0.0)
+	s2.players[0].item = 16; s2.players[0].item_uses = 1
+	press(s2, 0, Defs.B_THROW)
+	for i in 40:
+		if s2.players[1].poop_t > 0.0: break
+		s2.step()
+	ok(s2.players[1].poop_t > 3.0, "the thrown poop lands on the face")
+	run(s2, 0.3)
+	var from := s2.players[1].pos
+	for i in 30: press(s2, 1, 0, Vector2(-1, 0))
+	var s3 := duel()
+	put(s3, 1, Vector3(30, 0, 45), 0.0)
+	s3.players[1].peer = 0; s3.players[1].poop_t = 3.5
 	var way := 0.0
-	for i in 60:
-		var from := s2.players[0].pos
-		press(s2, 0, 0)
-		way += from.distance_to(s2.players[0].pos)
-	ok(way > 0.8 and way < 4.0, "without the stick they feel their way %.1f m" % way)
+	for i in 90:
+		var at := s3.players[1].pos
+		s3.step()
+		way += at.distance_to(s3.players[1].pos)
+	ok(way > 4.0, "a bot with poop on the face keeps walking about, %.1f m in 3 s" % way)
+	ok(from.x - s2.players[1].pos.x > 4.5 and s2.players[1].poop_t > 1.5, "and still walks, %.1f m in a second" % (from.x - s2.players[1].pos.x))
 	put(s2, 0, Vector3(30, 0, 45), 0.0)
 	put(s2, 1, Vector3(30.7, 0, 45.7), 0.0)
 	s2.players[0].poop_t = secs

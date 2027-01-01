@@ -76,7 +76,7 @@ func _blind(sim: MatchSim) -> Array:
 	path_i = 0
 	if sim.time >= next_think:
 		next_think = sim.time + rng.randf_range(0.5, 1.1)
-		grope = Vector2.from_angle(rng.randf() * TAU) if rng.randf() < 0.75 else Vector2.ZERO
+		grope = Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.45, 0.8)
 	var r := rng.randf()
 	return [grope, Defs.B_PUNCH if r < 0.03 else Defs.B_THROW if r < 0.036 else Defs.B_JUMP if r < 0.042 else 0]
 

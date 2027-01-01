@@ -13,6 +13,29 @@ static func mesh(t: int) -> ArrayMesh:
 		_cache[t].surface_set_material(0, material())
 	return _cache[t]
 
+static var _hull := {}
+
+## How far the lowest point of a model is below its origin when it is turned and scaled like this.
+static func below(m: Mesh, how: Basis) -> float:
+	if not _hull.has(m): _hull[m] = m.get_meta("hull") if m.has_meta("hull") else hull(m.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])
+	var low := 0.0
+	for p: Vector3 in _hull[m]: low = minf(low, how.x.y * p.x + how.y.y * p.y + how.z.y * p.z)
+	return -low
+
+## The outermost corners in many directions stand for the whole model. Saved with the 25 items by make_items.gd.
+static func hull(v: PackedVector3Array) -> PackedVector3Array:
+	var found := {}
+	for k in 90:
+		var y := 1.0 - (k + 0.5) / 45.0
+		var d := Vector3(cos(k * 2.39996) * sqrt(1.0 - y * y), y, sin(k * 2.39996) * sqrt(1.0 - y * y))
+		var best := -INF
+		var at := Vector3.ZERO
+		for p in v:
+			var s := p.dot(d)
+			if s > best: best = s; at = p
+		found[at] = true
+	return PackedVector3Array(found.keys())
+
 static func material() -> StandardMaterial3D:
 	if not _mat:
 		_mat = StandardMaterial3D.new()

@@ -1,7 +1,7 @@
 class_name Avatar
 extends RefCounted
 ## What a player looks like, packed into one whole number so it travels with the name.
-## The parts come from Crazy_Llama_Male/Female_Avatar_Studio.blend. Looks never change how anyone fights.
+## The parts come from the two Crazy Llama avatar studios (see tools/avatars_from_blend.py). Looks never change how anyone fights.
 enum { GENDER, SKIN, HAIR, BODY, EYES, NOSE, BROWS, MOUTH }
 const SLOTS := ["Character", "Skin", "Hair", "Body", "Eyes", "Nose", "Eyebrows", "Mouth"]
 const COUNT := [2, 4, 11, 4, 6, 6, 6, 6]
@@ -15,11 +15,11 @@ const NAMES := [
 	[["Male", "Female"], ["Fair", "Warm", "Tan", "Deep"],
 		["Cap", "Hero Sweep", "Spiky Crop", "Pompadour", "Curtain Bangs", "Curly Top", "Quiff", "Side Fringe", "Wolf Cut", "Bowl Fringe", "Fauxhawk"], _BODY,
 		["Original", "Round", "Almond", "Determined", "Relaxed", "Upturned"], ["Original", "Button", "Broad", "Petite", "Straight", "Lifted"],
-		["Original", "Straight", "Arched", "Fierce", "Soft", "Playful"], ["Original", "Wide Grin", "Small Grin", "Smile", "Smirk", "Open Grin"]],
+		["Original", "Straight", "Arched", "Fierce", "Soft", "Playful"], ["Neutral", "Thin", "Wide", "Soft Smile", "Smirk", "Full Lips"]],
 	[["Male", "Female"], ["Fair", "Warm", "Tan", "Deep"],
 		["Bald", "High Ponytail", "Pixie", "Bob", "Pigtails", "Space Buns", "Wavy", "Long Straight", "Double Braids", "Messy Bun", "Curly"], _BODY,
 		["Original", "Round", "Almond", "Narrow", "Soft", "Upturned"], ["Original", "Button", "Broad", "Petite", "Defined", "Upturned"],
-		["Original", "Straight", "High Arch", "Fierce", "Soft", "Quirky"], ["Original", "Wide Grin", "Small Grin", "Smile", "Smirk", "Open Grin"]]]
+		["Original", "Straight", "High Arch", "Fierce", "Soft", "Quirky"], ["Neutral", "Thin", "Wide", "Soft Smile", "Smirk", "Full Lips"]]]
 
 static var _parts := {}
 static var _materials := {}
@@ -71,6 +71,7 @@ static func material(texture: String, clean := false) -> StandardMaterial3D:
 		var m := StandardMaterial3D.new()
 		m.albedo_texture = load("res://avatars/%s.png" % texture)
 		m.albedo_color = Color(0.8, 0.78, 0.81) if clean else Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
+		m.texture_repeat = false      # the lowest rows would mix with the top of the picture
 		m.roughness = 0.75
 		m.metallic_specular = 0.25
 		m.disable_receive_shadows = clean

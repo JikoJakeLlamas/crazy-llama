@@ -3,7 +3,7 @@ extends RefCounted
 ## A moving or timed hazard. Its state is a pure function of match time, so the server and
 ## every client agree without any network traffic.
 
-## HAMMER slams a circle, FALLING drops on a rectangle, SPIN is the bars of the merry-go-round.
+## HAMMER slams a rectangle, PENDULUM swings along x, FALLING drops on a rectangle, SPIN is the bars of the merry-go-round.
 enum Kind { HAMMER, STEAM, PENDULUM, FALLING, ROLLER, SPIN }
 
 var kind := Kind.HAMMER
@@ -17,12 +17,15 @@ var period := 4.0
 var offset := 0.0
 var dmg := 10
 var knock := 6.0
-var lift := 0.0     # how high it hangs at rest, or the height of a pendulum's axle
+var lift := 0.0     # how high it hangs at rest, the height of a pendulum's axle, or of the top of a roller's ramp
 var rope := 0.0
+var swing := 0.75   # how far a pendulum goes, radians
+var foot := 0.0     # z where the ramp of a roller ends
 var spin := 0.0
 var part := ""      # the mesh that moves
 const WARN := 1.2
-const SWING := 0.75
+const BARS := 8      # of the merry-go-round
+const TALL := 1.6    # a character
 const DROP := {Kind.HAMMER: 0.12, Kind.FALLING: 0.35}
 
 func phase(t: float) -> float:
@@ -62,44 +65,46 @@ func at(t: float) -> Vector3:
 			return Vector3(x, y, z)
 		Kind.PENDULUM:
 			var a := angle(t)
-			return Vector3(x, lift - cos(a) * rope, z + sin(a) * rope)
+			return Vector3(x + sin(a) * rope, lift - cos(a) * rope, z)
 		Kind.ROLLER:
 			var k := phase(t) / (period * 0.6)
 			if k > 1.0: return Vector3(x, -20, z)
-			return Vector3(lerpf(x, x2, k), w, lerpf(z, z2, k))
+			var at_z := lerpf(z, z2, k)
+			# Down the ramp, along the floor, and at the end it breaks through the ground.
+			return Vector3(lerpf(x, x2, k), w + lift * clampf((foot - at_z) / (foot - z), 0.0, 1.0) - maxf(0.0, k - 0.9) * 10.0 * w * 1.9, at_z)
 	return Vector3(x, 0, z)
 
 func angle(t: float) -> float:
-	return t * spin if kind == Kind.SPIN else sin((t + offset) * TAU / period) * SWING
+	return t * spin if kind == Kind.SPIN else sin((t + offset) * TAU / period) * swing
 
 ## Is a character standing at p touched right now?
 func touches(p: Vector3, t: float) -> bool:
 	var dx := p.x - x
 	var dz := p.z - z
 	match kind:
-		Kind.HAMMER: return warning(t) >= 1.0 and p.y < 1.5 and Vector2(dx, dz).length() < w + 0.3
+		Kind.HAMMER: return warning(t) >= 1.0 and p.y < 1.5 and absf(dx) < w + 0.25 and absf(dz) < d + 0.25
 		Kind.STEAM: return warning(t) >= 1.0 and p.y < 2.2 and absf(dx) < w and absf(dz) < d
 		Kind.FALLING: return warning(t) >= 1.0 and p.y < 1.5 and absf(dx) < w + 0.3 and absf(dz) < d + 0.3
 		Kind.PENDULUM:
 			var c := at(t)
-			return absf(dx) < w + 0.3 and Vector2(p.y + 0.8 - c.y, p.z - c.z).length() < d + 0.4
+			return absf(dz) < d + 0.3 and Vector2(clampf(c.y, p.y, p.y + TALL) - c.y, p.x - c.x).length() < w + 0.35
 		Kind.ROLLER:
 			var c := at(t)
-			return c.y > 0.0 and p.y < w * 1.7 and Vector2(p.x - c.x, p.z - c.z).length() < w + 0.3
+			return c.y > 0.0 and p.y < c.y + w * 0.7 and p.y + TALL > c.y - w and Vector2(p.x - c.x, p.z - c.z).length() < w + 0.3
 		Kind.SPIN:
 			var r := Vector2(dx, dz)
-			if p.y > 1.9 or r.length() > w + 0.3: return false
-			# Four bars. Distance to the nearest one.
-			var a := fposmod(atan2(-dz, dx) - angle(t) + PI / 4, PI / 2) - PI / 4
-			return r.length() < 0.5 or absf(sin(a)) * r.length() < 0.35
+			if p.y > 1.2 or r.length() > w + 0.3: return false
+			# Distance to the nearest bar.
+			var a := fposmod(atan2(-dz, dx) - angle(t) + PI / BARS, TAU / BARS) - PI / BARS
+			return absf(sin(a)) * r.length() < 0.4
 	return false
 
 ## Everything the hazard can ever touch, as a rectangle on the ground.
 func footprint() -> Rect2:
 	match kind:
 		Kind.PENDULUM:
-			var reach := sin(SWING) * rope + d
-			return Rect2(x - w, z - reach, w * 2.0, reach * 2.0)
+			var reach := sin(swing) * rope + w
+			return Rect2(x - reach, z - d, reach * 2.0, d * 2.0)
 		Kind.ROLLER:
 			return Rect2(minf(x, x2) - w, minf(z, z2) - w, absf(x2 - x) + w * 2.0, absf(z2 - z) + w * 2.0)
 	return Rect2(x - w, z - d, w * 2.0, d * 2.0)

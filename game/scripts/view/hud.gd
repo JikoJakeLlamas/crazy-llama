@@ -43,6 +43,7 @@ func _ready() -> void:
 			if a.up[i] > Arena.NONE: c = Color(0.52, 0.6, 0.72)
 			elif a.style[i] == Arena.Style.RAMP: c = Color(0.85, 0.75, 0.35)
 			elif a.style[i] == Arena.Style.BLOCK: c = Color(0.15, 0.16, 0.2)
+			if a.beyond(x + 0.5, z + 0.5, a.up[i]): c = Color.TRANSPARENT
 			img.set_pixel(x, z, c)
 	_map = ImageTexture.create_from_image(img)
 
@@ -254,6 +255,7 @@ func _splat(u: float) -> void:
 		var pop_ := minf(1.0, _poop_t * 7.0 - k * 0.07)
 		if pop_ <= 0.0: continue
 		var r: float = p[2] * u * pop_ * (1.0 + 0.12 * exp(-5.0 * _poop_t) * sin(_poop_t * 30.0))
+		if r < 1.0: continue
 		var at := Vector2(p[0] * size.x, p[1] * size.y + slide * u * (0.6 + 0.13 * (k % 5)))
 		# Drips of different length, then a ragged blob, then a few drops thrown off it.
 		var run := minf(_poop_t, 3.2) * 0.42
