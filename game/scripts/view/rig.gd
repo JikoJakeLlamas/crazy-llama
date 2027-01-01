@@ -1,10 +1,10 @@
 class_name Rig
 extends Node3D
-## The shared cartoon body: one skinned mesh, 16 bones and procedural poses.
+## The shared cartoon body: one skinned mesh, 17 bones and procedural poses.
 ## The same rig drives every look, the menu scene and the winners' stage. See Avatar for the meshes.
 
-enum B { HIPS, CHEST, HEAD, BROW_L, BROW_R, EYES, MOUTH, ARM_L, FORE_L, ARM_R, FORE_R, LEG_L, SHIN_L, LEG_R, SHIN_R, SMILE }
-const PARENT := [-1, 0, 1, 2, 2, 2, 2, 1, 7, 1, 9, 0, 11, 0, 13, 2]
+enum B { HIPS, CHEST, HEAD, BROW_L, BROW_R, EYES, MOUTH, ARM_L, FORE_L, ARM_R, FORE_R, LEG_L, SHIN_L, LEG_R, SHIN_R, SMILE, LID }
+const PARENT := [-1, 0, 1, 2, 2, 2, 2, 1, 7, 1, 9, 0, 11, 0, 13, 2, 2]
 const St := SimPlayer.St
 
 static var _muck_mesh: ArrayMesh
@@ -13,7 +13,7 @@ var skel := Skeleton3D.new()
 var body := MeshInstance3D.new()
 var item := MeshInstance3D.new()
 var chr := -1
-var rest: PackedVector3Array      # where the bones of this body stand
+var rest: PackedVector3Array      # where the bones of this body stand, then how the eyelids close (two entries per style of eye)
 # animation inputs
 var speed := 0.0
 var on_floor := true
@@ -37,6 +37,7 @@ var _idle_t := 0.0
 var _squash := 0.0
 var _hurt := 0.0
 var _mood := 0.0        # corners of the mouth: -1 down, 1 up
+var _shut := 0.0        # the eyelids: 0 open, 1 closed, below 0 wide open
 var _open := 0.0        # the mouth: 0 closed, 1 shouts
 var _pick := 9.0
 var _throw := 9.0
@@ -186,7 +187,11 @@ func animate(dt: float) -> void:
 			_cur[i] = _cur[i].lerp(_tgt[i], k2)
 			skel.set_bone_pose_rotation(i, Quaternion.from_euler(_cur[i]))
 	# The face is painted on one mesh. Soft bones squash, turn and bend its parts.
-	skel.set_bone_pose_scale(B.EYES, Vector3(1, maxf(eyes, 0.1), 1))
+	# The lids slide over the balls, which curve away below them.
+	_shut = move_toward(_shut, clampf((1.0 - eyes) / 0.9, -0.14, 1.0), dt * 14.0)
+	var close := rest[B.size() + Avatar.pick(chr, Avatar.EYES)]
+	skel.set_bone_pose_position(B.EYES, rest[B.EYES] - rest[B.HEAD] - Vector3(0, close.x * _shut, close.y * _shut + close.z * _shut * _shut - 0.01 * clampf(_shut * 2.0, 0.0, 1.0)))
+	skel.set_bone_pose_position(B.LID, rest[B.LID] - rest[B.HEAD] + Vector3(0, 0, rest[B.size() + Avatar.COUNT[Avatar.EYES] + Avatar.pick(chr, Avatar.EYES)].x * lerpf(_shut, _shut * _shut, 0.3) + 0.004 * maxf(0.0, _shut)))
 	# The lips rest closed. MOUTH is the lower lip and opens them, SMILE holds both corners.
 	_open = move_toward(_open, clampf((mouth.y - 1.0) * 0.5, 0.0, 1.0), dt * 9.0)
 	_mood = move_toward(_mood, -1.0 if brow < -0.5 else 1.0 if _open > 0.3 and brow < 0.5 and mouth.x > 1.1 else 0.0, dt * 8.0)

@@ -34,7 +34,7 @@ extends Resource
 @export var getup_time := 0.5
 @export var ko_credit_window := 4.0
 @export_group("Movement")
-@export var walk_speed := 6.0
+@export var walk_speed := 4.8
 @export var walk_accel := 200.0     ## Starting, stopping and turning on the ground: at once, as in Llama Town.
 @export var ground_accel := 55.0    ## Slowing down from anything faster than a walk, such as a dodge.
 @export var ice_accel := 7.0
@@ -51,10 +51,11 @@ extends Resource
 @export var boost_speed_mul := 1.45
 @export var slow_speed_mul := 0.5
 @export_group("Energy: 1.0 is a full bar")
-@export var run_speed_mul := 1.4
-@export var run_time := 1.5               ## Seconds of running that empty a full bar.
+@export var run_speed_mul := 1.75
+@export var run_time := 1.0               ## Seconds of running that empty a full bar.
 @export var energy_regen_time := 10.0     ## Seconds that fill an empty bar while not running.
 @export var throw_player_energy := 0.6    ## Paid at the throw, and needed to lift someone.
+@export var jump_energy := 0.2             ## Every jump costs this much, and needs it.
 @export var run_again_energy := 0.15      ## Whoever ran until the bar was empty can run again from here.
 @export_group("Throwing")
 @export var max_throw_distance := 5.0

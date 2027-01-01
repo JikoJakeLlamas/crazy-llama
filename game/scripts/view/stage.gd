@@ -29,7 +29,8 @@ func _base(sky: Color) -> void:
 	add_child(w)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-45, 30, 0)
-	sun.light_energy = 0.85
+	# Without shadows the sun is added before the colours are encoded, which comes out darker.
+	sun.light_energy = 0.85 if Settings.data.quality > 0 else 1.35
 	sun.shadow_enabled = Settings.data.quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	# Spread over 25 m the shadow map has only a few dots for a face, which looks like torn skin.

@@ -10,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 OUT = sys.argv[sys.argv.index("--") + 1]
 SCALE = 1.06            # the models are 1.6 m tall, the game expects about 1.7
 # Bone order of Rig.B in scripts/view/rig.gd
-HIPS, CHEST, HEAD, BROW_L, BROW_R, EYES, MOUTH, ARM_L, FORE_L, ARM_R, FORE_R, LEG_L, SHIN_L, LEG_R, SHIN_R, SMILE = range(16)
+HIPS, CHEST, HEAD, BROW_L, BROW_R, EYES, MOUTH, ARM_L, FORE_L, ARM_R, FORE_R, LEG_L, SHIN_L, LEG_R, SHIN_R, SMILE, LID = range(17)
 BONE = {"Hips": HIPS, "Spine": CHEST, "Spine1": CHEST, "Spine2": CHEST, "Neck": CHEST, "LeftShoulder": CHEST, "RightShoulder": CHEST,
         "Head": HEAD, "HeadTop_End": HEAD, "headfront": HEAD, "LeftArm": ARM_L, "LeftForeArm": FORE_L, "LeftHand": FORE_L, "LeftHandMiddle4": FORE_L,
         "RightArm": ARM_R, "RightForeArm": FORE_R, "RightHand": FORE_R, "RightHandMiddle4": FORE_R,
@@ -83,9 +83,23 @@ NAPE = {
     1.180: (0.300,) * 12,
 }
 # Where short hair ends on the head, all the way round: degrees from the front, height. Used for the layer below every hairdo.
-HAIRLINE = {"m": [(0, 1.415), (40, 1.400), (60, 1.350), (69, 1.290), (75, 1.215), (80, 1.200), (87, 1.203), (94, 1.192), (106, 1.170), (130, 1.155), (155, 1.143), (180, 1.138)],
-            "f": [(0, 1.545), (40, 1.520), (57, 1.455), (65, 1.395), (73, 1.362), (84, 1.362), (93, 1.345), (106, 1.305), (130, 1.278), (155, 1.262), (180, 1.255)]}
-STRIP = 256             # rows below the original texture for the new parts
+HAIRLINE = {"m": [(0, 1.415), (40, 1.400), (60, 1.350), (69, 1.290), (74, 1.225), (79, 1.232), (85, 1.252), (96, 1.256), (106, 1.235), (114, 1.185), (130, 1.155), (155, 1.143), (180, 1.138)],
+            "f": [(0, 1.545), (40, 1.520), (57, 1.455), (65, 1.395), (72, 1.372), (78, 1.392), (85, 1.418), (97, 1.418), (107, 1.380), (116, 1.315), (130, 1.278), (155, 1.262), (180, 1.255)]}
+BAND = 256              # rows below the original texture for skin, nose, eyebrows and mouth
+STRIP = 512             # the same and a second band for eyes, eyelids and the plaster
+# The eyes are made here: in the files they are torn at the edges and painted with the shadows of hair and eyebrows.
+# lash: thickness, wing at the outer corner. iris: radius, how far towards the nose. Per style: half the width, height above and
+# below the middle, how high the outer corner sits, slant of the upper lid, pointedness (0.5 round, more is pointed).
+EYES_NEW = {"m": {"lash": (0.0078, 0.003), "iris": (0.0290, 0.004), "colour": [(52, 24, 14), (128, 62, 28), (196, 112, 52)], "hair": (40, 21, 16), "styles": [
+                (.0490, .0345, .0430, .02, .20, .50), (.0500, .0490, .0470, .00, .00, .50), (.0530, .0350, .0350, .10, .04, .72),
+                (.0510, .0310, .0420, .04, .30, .55), (.0500, .0290, .0410, -.04, -.10, .46), (.0510, .0390, .0370, .26, .08, .60)]},
+            "f": {"lash": (0.0115, 0.013), "iris": (0.0310, 0.003), "colour": [(70, 36, 10), (168, 100, 24), (236, 172, 66)], "hair": (24, 15, 15), "styles": [
+                (.0525, .0365, .0405, .12, .12, .54), (.0520, .0500, .0480, .05, .00, .50), (.0560, .0360, .0340, .18, .04, .72),
+                (.0530, .0290, .0360, .12, .22, .58), (.0520, .0340, .0410, .02, -.08, .48), (.0540, .0410, .0360, .30, .08, .60)]}}
+LID_ROWS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)        # how far each row of the eyelid goes down with the lashes
+# Spots that are not plain skin: the plaster of the man, the scratch of the woman. x, z, radius
+SPOTS = {"m": [(-0.112, 1.172, 0.040)], "f": [(-0.105, 1.277, 0.022)]}
+PLASTER = {"m": (-0.1050, 1.1800, 0.0205, 0.0088, 0.62)}      # x, z, half length, half width, tilt
 
 def world(o):
     """Hidden objects have no valid world matrix, so it is worked out here."""
@@ -95,11 +109,6 @@ def world(o):
 def smooth(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
-
-def zone(p, centre, half, soft):
-    """1 inside the ellipse, falling to 0 over a further `soft` of its size."""
-    d = np.sqrt(((p[:, 0] - centre[0]) / half[0]) ** 2 + ((p[:, 2] - centre[1]) / half[1]) ** 2)
-    return 1 - smooth(1.0, 1.0 + soft, d)
 
 def about(point, angle):
     return Matrix.Translation(point) @ Matrix.Rotation(angle, 4, "Y") @ Matrix.Translation(-point)
@@ -190,7 +199,7 @@ class Face:
         self.c = Vector((0.0, tip + 0.165, zmid))
         self.lines = OLD_BROWS[g]
         self.tree = BVHTree.FromPolygons([Vector(q) for q in self.p], self.tris)
-        for step in (lambda: self.solve(guides), self.cut, self.crumbs, self.refit, self.tint, self.repaint):
+        for step in (lambda: self.solve(guides), self.cut, self.crumbs, self.refit, self.tint, self.repaint, self.clear):
             start = time.time()
             step()
             print("   ", round(time.time() - start, 1), "s")
@@ -272,6 +281,7 @@ class Face:
                     if self.near(x, z) < 0.019: continue
                     if self.g == "m" and z > 1.287: continue        # hidden under the hair: uneven, and painted dark
                     if not self.in_nose(x, z, 1.15): wr[k], r[k] = 1.0, at
+                    if self.spot(q): break
                     # Skin next to hair is painted orange. Above the eyes only the clear colour counts.
                     if z > self.f["eyes"][0][1] and (c.sum() < 545 or c[1] < 165): break
                     wc[k] = 1.0
@@ -293,6 +303,9 @@ class Face:
         self.col = relax(np.where(wc[:, None] > 0, col, usual).reshape(nv, nu, -1), np.where(wc > 0, 1.0, 0.004).reshape(nv, nu, 1), 3.0 if self.g == "m" else 0.15, 0.05)
         seen = wr >= 1
         print("shell", self.g, "centre", [round(v, 3) for v in self.c], "certain", int(seen.sum()), "of", n, "misfit", round(float(np.abs(self.r.ravel() - r)[seen].mean()), 5), "largest", round(float(np.abs(self.r.ravel() - r)[seen].max()), 5))
+
+    def spot(self, q):
+        return any(math.hypot(q.x - x, q.z - z) < r for x, z, r in SPOTS[self.g])
 
     def angles(self, i, j):
         return (i / (self.NU - 1) * 2 - 1) * self.TH, self.LOW + j / (self.NV - 1) * (self.HIGH - self.LOW)
@@ -376,11 +389,33 @@ class Face:
             if d.length > r: p[k] = self.c + d.normalized() * r
         return p
 
+    def clear(self):
+        """The painted front of the face goes, from ear to ear. Only the shell with the new eyes, nose, mouth and eyebrows is left."""
+        before = len(self.dropped)
+        for i, t in enumerate(self.tris):
+            if i in self.dropped: continue
+            d = Vector(self.p[list(t)].mean(0)) - self.c
+            l = d.length
+            d.normalize()
+            th, ph = math.atan2(d.x, -d.y), math.asin(d.z)
+            if abs(th) > math.radians(63) or not self.LOW + 0.06 < ph < math.radians(66): continue
+            if l < float(self.sample(self.r, d)) + 0.02: self.dropped.add(i)
+        # The skin that stays beside it takes the same colours, as far as the ears.
+        for i, t in enumerate(self.tris):
+            if i in self.dropped or i in self.plain or not self.uv_ok[i]: continue
+            d = Vector(self.p[list(t)].mean(0)) - self.c
+            l = d.length
+            d.normalize()
+            if abs(math.atan2(d.x, -d.y)) > math.radians(79) or not self.LOW < math.asin(d.z) < math.radians(45): continue
+            uv = self.tuv[i]
+            if abs(l - float(self.sample(self.r, d))) < 0.012 and all(self.texel(q).sum() > 400 for q in [uv.mean(0)] + list(uv)): self.plain.add(i)
+        print("front cleared of", len(self.dropped) - before, "triangles")
+
     def iron(self, p):
         """The skin around the lips is creased in the files. Cheeks, jaw and chin are laid on the smooth shell: new places,
         normals of the shell and how much of them counts (0..1)."""
         out, normals, share = p.copy(), np.zeros_like(p), np.zeros(len(p))
-        top = self.f["eyes"][0][1]
+        top = self.f["eyes"][0][1] + 0.12
         for k, q in enumerate(p):
             if q[1] > self.c.y + 0.03 or q[2] > top or q[2] < self.f["mouth"][1] - 0.10: continue
             d = Vector(q) - self.c
@@ -389,10 +424,8 @@ class Face:
             th, ph = math.atan2(d.x, -d.y), math.asin(d.z)
             if ph < self.LOW: continue
             far = abs(l - float(self.sample(self.r, d)))
-            w = (1 - smooth(0.010, 0.022, np.array(far))) * (1 - smooth(1.05, 1.22, np.array(abs(th)))) * smooth(self.LOW, self.LOW + 0.10, np.array(ph))
-            ex, ez = self.f["eye"]
-            eye = min(math.hypot((q[0] - x) / ex, (q[2] - z) / ez) for x, z in self.f["eyes"])
-            w = float(w * smooth(1.15, 1.45, np.array(eye)))
+            w = (1 - smooth(0.010, 0.022, np.array(far))) * (1 - smooth(1.16, 1.36, np.array(abs(th)))) * smooth(self.LOW, self.LOW + 0.10, np.array(ph))
+            w = float(w)
             if w <= 0: continue
             e = 0.03
             at = lambda a, b: (lambda v: v * float(self.sample(self.r, v)))(self.direction(a, b))
@@ -454,7 +487,7 @@ class Face:
                 r = float(self.sample(self.r, d))
                 for at, t, q in reversed(self.hits(tree, d)):
                     if at > r + 0.02: continue
-                    if at < r - 0.012 or self.in_eye(q.x, q.z, 1.02) or kept[t] in self.plain: break
+                    if at < r - 0.012 or self.in_eye(q.x, q.z, 1.02) or kept[t] in self.plain or self.spot(q): break
                     uv = self.colour_at(kept[t], q)
                     c = self.texel(uv)
                     high = q.z > self.f["eyes"][0][1]
@@ -467,7 +500,17 @@ class Face:
             print("forehead", plain.astype(int).tolist())
             plain = plain * np.tile([0.98, 0.925, 0.90], len(self.skins))      # it faces the light, which would bleach it
             for k in above: col[k], w[k] = plain, 0.03
-        self.col = relax(col, w, 0.15 if self.g == "f" else 2.0, 0.05)
+        # Both halves of the face get the same colours, and a little rouge.
+        flip = w[:, ::-1]
+        col, w = (col * w + col[:, ::-1] * flip) / (w + flip), np.maximum(w, flip)
+        self.col = relax(col, w, 1.0 if self.g == "f" else 2.0, 0.05)
+        (ax, az), (bx, bz) = self.f["eyes"]
+        for j in range(n):
+            for i in range(n):
+                d = self.direction(*self.angles(i / (n - 1) * (self.NU - 1), j / (n - 1) * (self.NV - 1)))
+                q = self.c + d * float(self.sample(self.r, d))
+                e = ((abs(q.x) - 0.098) / 0.030) ** 2 + ((q.z - (az + bz) / 2 + 0.070) / 0.020) ** 2
+                self.col[j, i] *= 1 - math.exp(-e) * np.tile([0.0, 0.085, 0.075], len(self.skins))
         print("tint", int((w == 1).sum()), "of", n * n)
 
     def repaint(self):
@@ -503,20 +546,22 @@ class Face:
         """The cleaned texture, with a strip below: the colours of the shell on the left, eyebrow hair on the right."""
         rng = np.random.default_rng(3)
         res = []
-        U, V = np.meshgrid(np.linspace(0, self.col.shape[1] - 1.001, 512), np.linspace(0, self.col.shape[0] - 1.001, STRIP))
+        U, V = np.meshgrid(np.linspace(0, self.col.shape[1] - 1.001, 512), np.linspace(0, self.col.shape[0] - 1.001, BAND))
         i, j = U.astype(int), V.astype(int)
         a, b = (U - i)[..., None], (V - j)[..., None]
         shell = (self.col[j, i] * (1 - a) + self.col[j, i + 1] * a) * (1 - b) + (self.col[j + 1, i] * (1 - a) + self.col[j + 1, i + 1] * a) * b
-        hair = np.repeat(rng.random((STRIP, 1)), 512, 1)
-        for k in range(1, 512): hair[:, k] = np.roll(hair[:, k - 1], 1 if k % 5 == 0 else 0) * 0.93 + rng.random(STRIP) * 0.07
+        hair = np.repeat(rng.random((BAND, 1)), 512, 1)
+        for k in range(1, 512): hair[:, k] = np.roll(hair[:, k - 1], 1 if k % 5 == 0 else 0) * 0.93 + rng.random(BAND) * 0.07
         base = np.array([62, 32, 21]) if self.g == "m" else np.array([92, 55, 38])
         for m in range(len(self.skins)):
             strip = np.zeros((STRIP, 1024, 3))
-            strip[:, :512] = shell[..., m * 3:m * 3 + 3]
-            strip[:, 512:] = base * (0.72 + 0.55 * hair[..., None])
+            strip[:BAND, :512] = shell[..., m * 3:m * 3 + 3]
+            strip[BAND:] = shell[..., m * 3:m * 3 + 3].mean((0, 1))
+            strip[:BAND, 512:] = base * (0.72 + 0.55 * hair[..., None])
             strip[:14, 512:] = (30, 16, 14)              # lashes
-            strip[14:, 512:772] = self.nose_colours(m)
+            strip[14:BAND, 512:772] = self.nose_colours(m)
             strip[54:250, 774:1024] = self.mouth_colours(m)
+            self.eye_colours(strip, m)
             res.append(np.concatenate([np.clip(strip, 0, 255).astype(np.uint8), self.paint[m]]))
         return res
 
@@ -590,7 +635,7 @@ class Face:
                     rim = row in (0, len(MOUTH_ROWS) - 1) or abs(u) > 1.1
                     v.append(list(self.surface(x, z) + self.out(x, z) * (-0.0006 if rim else 0.0011)))
             shapes.append(np.array(v))
-        uv, weights = [], np.zeros((w * len(MOUTH_ROWS), 16))
+        uv, weights = [], np.zeros((w * len(MOUTH_ROWS), 17))
         for row, (y, down) in enumerate(MOUTH_ROWS):
             for i, u in enumerate(at):
                 uv.append(((899 + u / 1.18 * 122) / 1024, y / (1024 + STRIP)))
@@ -610,7 +655,7 @@ class Face:
 
     def shell_uv(self, d, least=3):
         u, v = self.cell(d)
-        return ((min(max(u / (self.NU - 1), 0), 1) * 508 + 2) / 1024, max(least, min(max(v / (self.NV - 1), 0), 1) * (STRIP - 6) + 3) / (1024 + STRIP))
+        return ((min(max(u / (self.NU - 1), 0), 1) * 508 + 2) / 1024, max(least, min(max(v / (self.NV - 1), 0), 1) * (BAND - 6) + 3) / (1024 + STRIP))
 
     def shell(self):
         kept = [t for i, t in enumerate(self.tris) if i not in self.dropped]
@@ -620,15 +665,14 @@ class Face:
             d = self.direction((u / (nu - 1) * 2 - 1) * self.TH, self.LOW + v / (nv - 1) * (self.HIGH - self.LOW))
             r = float(self.sample(self.r, d))
             q = self.c + d * r
-            # Eyes lie deeper than skin would, but whatever is left of them must stay in sight.
-            deep = 0.02 if self.in_eye(q.x, q.z, 1.04) else 0.006
+            deep = 0.006
             return any(at > r - deep for at, _, _ in self.hits(tree, d))
         on = np.array([[covered(i, j) for i in range(nu)] for j in range(nv)])
         parts = [(a, b) for a in (0.12, 0.37, 0.63, 0.88) for b in (0.12, 0.37, 0.63, 0.88)]
         mid = np.array([[all(covered(i + a, j + b) for a, b in parts) for i in range(nu - 1)] for j in range(nv - 1)])
         def inset(i, j):
             q = self.c + self.direction(*self.angles(i, j)) * float(self.r[j, i])
-            if q.y < self.c.y and self.in_eye(q.x, q.z, 1.12): return 0.005
+            if q.y < self.c.y and any(((q.x - x) / 0.043) ** 2 + ((q.z - z + 0.004) / 0.030) ** 2 < 1 for x, z in self.f["eyes"]): return 0.005     # room for the eyes
             return 0.0014 if on[j, i] else 0.0
         v, n, uv = [], [], []
         P = np.array([[list(self.c + self.direction(*self.angles(i, j)) * (self.r[j, i] - inset(i, j))) for i in range(nu)] for j in range(nv)])
@@ -644,8 +688,10 @@ class Face:
                 k = j * nu + i
                 q = self.c + self.direction(*self.angles(i + 0.5, j + 0.5)) * float(self.r[j, i])
                 lips = q.y < self.c.y and self.in_mouth(q.x, q.z, 1.35)
-                busy = lips or (self.f["mouth"][1] < q.z < 1.31 and q.y < -0.16 if self.g == "m" else q.y < self.c.y and (self.near(q.x, q.z) < 0.036 or self.in_nose(q.x, q.z, 1.5))) and not self.in_eye(q.x, q.z, 1.0)
-                if j < 5 and not (q.y < self.c.y and self.in_mouth(q.x, q.z, 2.3)): continue
+                th, ph = self.angles(i + 0.5, j + 0.5)
+                front = abs(th) < math.radians(69) and ph < math.radians(73)          # a little more than clear() takes away
+                busy = front or lips or (self.f["mouth"][1] < q.z < 1.31 and q.y < -0.16 if self.g == "m" else q.y < self.c.y and (self.near(q.x, q.z) < 0.036 or self.in_nose(q.x, q.z, 1.5)))
+                if j < 5 and not front: continue
                 if not busy and on[j, i] and on[j, i + 1] and on[j + 1, i] and on[j + 1, i + 1] and mid[j, i]: continue
                 if np.all(P[[j, j, j + 1, j + 1], [i, i + 1, i, i + 1], 1] > self.c.y - 0.01): continue
                 tri += [(k, k + 1, k + nu + 1), (k, k + nu + 1, k + nu)]
@@ -783,15 +829,20 @@ class Face:
         return v, turned(v, tri), uv, tri
 
     def lay(self, v):
-        """Locks that cut a little into the face or head are laid on top of it."""
+        """Locks that cut a little into the face or head are laid on top of it. Around the ears, below the hairline, they
+        go under the skin instead: only scraps would show there."""
         out = v.copy()
+        line = HAIRLINE[self.g]
         for k, q in enumerate(v):
             d = Vector(q) - self.c
             l = d.length
             d.normalize()
             if d.z < -0.7 or (q[1] < self.c.y and self.in_eye(q[0], q[2], 1.05)): continue
             over = l - self.head(d)
-            if -0.02 < over < 0.002: out[k] = self.c + d * (l - over + 0.001 + 0.001 * (over + 0.02) / 0.022)
+            deg = abs(math.degrees(math.atan2(q[0] - self.c.x, self.c.y - q[1])))
+            if 50 < deg < 125 and q[2] < np.interp(deg, [p[0] for p in line], [p[1] for p in line]):
+                if -0.02 < over < 0.006: out[k] = self.c + d * (l - over - 0.014)
+            elif -0.02 < over < 0.005: out[k] = self.c + d * (l - over + 0.003 + 0.002 * (over + 0.02) / 0.025)
         return out
 
     def nose(self):
@@ -822,15 +873,211 @@ class Face:
             shapes.append(np.array(v))
         return shapes, [((640 + x * 120) / 1024, (136 + z * 114) / (1024 + STRIP)) for x, z in at], tri
 
-    def lashes(self, side):
-        """A clean dark line over the eye: the original one is torn where the eyebrow and hair touched it."""
-        (cx, cz), e = self.f["eyes"][0 if side < 0 else 1], self.f["eye"]
-        path = []
-        for k in range(7):
-            a = math.radians(-8 + k * 17.0)                 # from the outer corner over the top
-            path.append((side * cx + math.cos(a) * e[0] * 0.92, cz + math.sin(a) * e[1] * 0.88, (.005, .0095, .0105, .0095, .008, .006, .002)[k]))
-        shapes, uv, tri = self.brows(-side, {"lift": 0.0, "bulge": 0.0025, "sink": -0.0008, "styles": [path]}, side)
-        return shapes, [(q[0], 7 / (1024 + STRIP)) for q in uv], tri
+    def lid(self, style, u):
+        """Upper and lower edge of the eye at u (-1 at the nose, 1 outside), from its middle."""
+        a, up, down, corner, slant, point = style
+        k = max(0.0, 1 - u * u) ** point
+        base = corner * a * u
+        return base + k * (up + slant * a * u), base - k * down
+
+    def eye_colours(self, strip, m):
+        """White of the eye, iris, both eyelids with lashes, the plaster. See eye() for where they lie."""
+        e = EYES_NEW[self.g]
+        v, u = np.meshgrid((np.arange(192) + 0.5) / 192 * 1.25, ((np.arange(192) + 0.5) / 96 - 1), indexing="ij")
+        white = np.ones((192, 192, 1)) * np.array([252, 250, 248.0])
+        shade = smooth(0.62, 1.02, v) * 0.30 + smooth(0.72, 1.0, np.abs(u)) * 0.14 + (1 - smooth(0.0, 0.16, v)) * 0.10
+        strip[260:452, 0:192] = white * (1 - shade[..., None] * np.array([1.0, 0.98, 0.82]))
+        y, x = np.meshgrid((np.arange(192) + 0.5) / 92 - 96 / 92, (np.arange(192) + 0.5) / 92 - 96 / 92, indexing="ij")
+        d, turn = np.hypot(x, y), np.arctan2(y, x)
+        dark, mid, light = (np.array(c, float) for c in e["colour"])
+        glow = np.clip(0.55 - y * 0.62, 0, 1)[..., None]
+        iris = mid * (1 - glow) + light * glow
+        rays = 1 + 0.07 * np.sin(turn * 23) * np.sin(turn * 9 + 1) * smooth(0.4, 0.7, d)
+        iris = iris * rays[..., None]
+        rim = smooth(0.76, 0.96, d)[..., None]
+        iris = iris * (1 - rim) + dark * rim
+        pupil = (1 - smooth(0.47, 0.54, d))[..., None]
+        iris = iris * (1 - pupil) + np.array([14, 9, 9.0]) * pupil
+        iris *= (1 - 0.42 * smooth(0.15, 0.95, y))[..., None]               # the shadow of the upper lid
+        for cx, cy, size in ((-0.34, 0.36, 0.215), (0.36, -0.38, 0.10)):
+            s = (1 - smooth(size * 0.80, size * 1.12, np.hypot(x - cx, y - cy)))[..., None]
+            iris = iris * (1 - s) + 255.0 * s
+        strip[260:452, 200:392] = iris
+        hair = np.array(e["hair"], float)
+        for k, side in enumerate((-1, 1)):
+            cx, cz = self.f["eyes"][k]
+            a = np.linspace(-1, 1, 17)
+            f = np.linspace(0, 1, 6)
+            few = np.zeros((6, 17, 3))
+            for j in range(6):
+                for i in range(17):
+                    X, Z = self.lid_point(e["styles"][0], a[i], f[j])
+                    few[j, i] = self.sample(self.col, (self.surface(cx + side * X, cz + Z) - self.c).normalized())[m * 3:m * 3 + 3]
+            U, F = np.meshgrid((np.arange(256) + 0.5) / 128 - 1, np.arange(120) / 76.0, indexing="xy")
+            I, J = (U + 1) * 8 * 0.9999, np.clip(F, 0, 1) * 5 * 0.9999
+            i, j = I.astype(int), J.astype(int)
+            x, y = (I - i)[..., None], (J - j)[..., None]
+            skin = (few[j, i] * (1 - x) + few[j, i + 1] * x) * (1 - y) + (few[j + 1, i] * (1 - x) + few[j + 1, i + 1] * x) * y
+            fold = np.exp(-((F - 0.30) / 0.10) ** 2) * (1 - smooth(0.6, 0.95, np.abs(U))) * (0.20 if self.g == "f" else 0.10)
+            tone = (smooth(0.25, 1.0, F) * (0.20 if self.g == "f" else 0.10) * (1 - smooth(0.7, 1.0, np.abs(U))) + fold)[..., None]
+            lid = skin * (1 - tone * np.array([0.62, 1.0, 0.92]))
+            lash = smooth(1.0, 1.08, F)[..., None]
+            strip[260 + k * 124:380 + k * 124, 400:656] = lid * (1 - lash) + hair * lash
+        strip[260:324, 800:832] = few[5, 8] * 0.45 + hair * 0.55              # the line below the eye
+        if self.g in PLASTER:
+            y, x = np.meshgrid((np.arange(64) + 0.5) / 32 - 1, (np.arange(128) + 0.5) / 64 - 1, indexing="ij")
+            tape = np.ones((64, 128, 1)) * np.array([238, 186, 140.0])
+            pad = (1 - smooth(0.30, 0.34, np.abs(x)))[..., None]
+            tape = tape * (1 - pad) + np.array([250, 222, 190.0]) * pad
+            for cx in (-0.78, -0.60, 0.60, 0.78):
+                for cy in (-0.45, 0.0, 0.45):
+                    hole = (1 - smooth(0.05, 0.09, np.hypot(x - cx, (y - cy) * 0.5)))[..., None]
+                    tape = tape * (1 - hole * 0.25)
+            edge = np.maximum(np.abs(y), np.abs(x))
+            strip[260:324, 664:792] = tape * (1 - smooth(0.86, 1.0, edge)[..., None] * 0.18)
+
+    def lid_point(self, style, u, f, lash=0.0):
+        """A point of the upper lid: f runs from the fold (0) to the top of the lashes (1), lash on to their lower edge (1)."""
+        e = EYES_NEW[self.g]
+        thick, wing = e["lash"]
+        top, _ = self.lid(style, u)
+        t = thick * (0.30 + 0.70 * smooth(-1.0, 0.35, np.array(u))) * (1 - 0.35 * smooth(0.80, 1.0, np.array(u)))
+        fold = 0.0035 + 0.0085 * max(0.0, 1 - u * u) ** 0.5
+        out = wing * float(smooth(0.72, 1.0, np.array(u))) * (1 - 0.75 * lash)
+        rise = out * 0.62
+        return style[0] * u + out, top + rise + (t * (1 - lash) - 0.0012 * lash) + fold * (1 - f)
+
+    def eye(self, side):
+        """White, iris, line below, upper lid with lashes. The lid and its lashes hang on EYES, LID holds the lid out over the
+        ball while it closes. Returns shapes, texture, weights, triangles, and how the bones must move: way down, and back in a
+        straight and in a growing measure."""
+        cx, cz = self.f["eyes"][0 if side < 0 else 1]
+        e = EYES_NEW[self.g]
+        across, ups, rings, seg = 14, (0.0, 0.15, 0.35, 0.55, 0.75, 1.0, 1.25), 4, 20
+        us = [-math.cos(math.pi * i / across) for i in range(across + 1)]
+        radius, inward = e["iris"]
+        shapes, closing = [], []
+        high = H = e["styles"][0][1] + e["styles"][0][2]
+        for style in e["styles"]:
+            v = []
+            def put(x, z, h): v.append(list(self.surface(cx + side * x, cz + z) + self.out(cx + side * x, cz + z) * h))
+            ball = lambda u, k: 0.0009 + 0.0016 * max(0.0, (1 - u * u) * (1 - (2 * k - 1) ** 2))
+            for u in us:
+                top, low = self.lid(style, u)
+                for k in ups: put(style[0] * u, low + (top - low) * k, ball(u, min(1, k)))
+            # The iris ends at the edge of the white.
+            def within(x, z):
+                u = max(-0.98, min(0.98, x / style[0]))
+                top, low = self.lid(style, u)
+                z = max(low + 0.0008, min(top + (top - low) * 0.15, z))
+                put(x, z, ball(u, min(1, max(0, (z - low) / max(1e-6, top - low)))) + 0.0009)
+            centre = (-inward, (style[1] - style[2]) * 0.30)
+            within(*centre)
+            for k in range(1, rings + 1):
+                for i in range(seg):
+                    a = 2 * math.pi * i / seg
+                    within(centre[0] + math.cos(a) * radius * k / rings * side, centre[1] + math.sin(a) * radius * k / rings)
+            for u in us:                                  # the line below
+                low = self.lid(style, u)[1]
+                t = (0.0016 if self.g == "m" else 0.0013) * (1 - abs(u) ** 6)
+                put(style[0] * u, low + 0.0006, 0.0014)
+                put(style[0] * u, low - t, 0.0004)
+            for u in us:
+                for f in LID_ROWS: put(*self.lid_point(style, u, f), -0.0006 if f == 0 else 0.0038 + 0.0010 * f)
+                put(*self.lid_point(style, u, 1, 0.5), 0.0062)
+                put(*self.lid_point(style, u, 1, 1.0), 0.0040)
+            shapes.append(np.array(v))
+            top, low = self.lid(style, 0)
+            y = [self.surface(cx, cz + top + (low - top) * k).y for k in (0, 0.5, 1)]
+            m, b = y[1] - y[0], y[2] - y[0]
+            straight, grow = 4 * m - b, 2 * b - 4 * m
+            # The face is no ball: how far LID must hold each bit of the lid out, so that it clears the eye everywhere.
+            hold = grow
+            for u in us[1:-1]:
+                upper, lower = self.lid(style, u)
+                w = max(0.0, (upper - lower) / H)
+                X = cx + side * style[0] * u
+                for f in LID_ROWS[1:] :
+                    a = f * w
+                    if not 0.08 < a < 0.97: continue
+                    for t in (1.0,):
+                        z = upper + 0.010 * (1 - f)
+                        need = self.surface(X, cz + z).y + a * (straight * t + grow * t * t) - self.surface(X, cz + z - a * t * (top - low)).y
+                        if t == 1.0: hold = max(hold, (need + 0.005) / (a * (1 - a)))      # 5 mm: the iris stands out of the white
+            closing.append((top - low, straight, grow, min(hold, 0.11)))
+        T = 1024 + STRIP
+        uv, weights, tri = [], [], []
+        def fixed(n):
+            for _ in range(n):
+                weights.append(np.eye(17)[HEAD])
+        for u in us:
+            for k in ups: uv.append(((96 + u * side * 94) / 1024, (260 + 1.5 + k / 1.25 * 189) / T))
+        fixed(len(uv))
+        for i in range(across):
+            for k in range(len(ups) - 1):
+                a, b = i * len(ups) + k, (i + 1) * len(ups) + k
+                tri += [(a, b, b + 1), (a, b + 1, a + 1)]
+        start = len(uv)
+        uv.append((296 / 1024, 356 / T))
+        for k in range(1, rings + 1):
+            for i in range(seg):
+                a = 2 * math.pi * i / seg
+                uv.append(((296 + math.cos(a) * 91 * k / rings) / 1024, (356 + math.sin(a) * 91 * k / rings) / T))
+        fixed(len(uv) - start)
+        # Counted in the direction of the texture, which is not mirrored: the glint sits on the same side of both eyes.
+        for i in range(seg):
+            j = (i + 1) % seg
+            tri.append((start, start + 1 + i, start + 1 + j) if side > 0 else (start, start + 1 + i, start + 1 + j))
+            for k in range(rings - 1):
+                a, b = start + 1 + k * seg + i, start + 1 + k * seg + j
+                tri += [(a, a + seg, b + seg), (a, b + seg, b)]
+        iris = (len(tri) - seg * (2 * rings - 1), len(tri))
+        start = len(uv)
+        for u in us: uv += [(816 / 1024, 290 / T), (816 / 1024, 300 / T)]
+        fixed(len(uv) - start)
+        for i in range(across):
+            a = start + i * 2
+            tri += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
+        start = len(uv)
+        row = len(LID_ROWS) + 2
+        for u in us:
+            top, low = self.lid(e["styles"][0], u)
+            w = max(0.0, (top - low) / H)
+            x = 528 + u * 125
+            base = 260 + (0 if side < 0 else 124)
+            for f in LID_ROWS + (1.0, 1.0):
+                k = len(uv) - start
+                j = k % row
+                y = f * 73 + 1.5 if j < len(LID_ROWS) else (98 if j == len(LID_ROWS) else 117)
+                uv.append((x / 1024, (base + y) / T))
+                a = f * w
+                q = np.zeros(17)
+                q[EYES], q[LID] = a, a * (1 - a)
+                q[HEAD] = 1 - q[EYES] - q[LID]
+                weights.append(q)
+        for i in range(across):
+            for k in range(row - 1):
+                a, b = start + i * row + k, start + (i + 1) * row + k
+                tri += [(a, a + 1, b + 1), (a, b + 1, b)]
+        if side < 0: tri = [(a, c, b) if not iris[0] <= k < iris[1] else (a, b, c) for k, (a, b, c) in enumerate(tri)]
+        return shapes, uv, np.array(weights), tri, closing
+
+    def plaster(self):
+        x0, z0, long, wide, tilt = PLASTER[self.g]
+        v, uv, tri = [], [], []
+        for i in range(9):
+            for j in range(4):
+                a, b = i / 4 - 1, j / 1.5 - 1
+                round_ = 1 - 0.28 * max(0.0, abs(a) - 0.75) * 4 * abs(b)
+                x, z = a * long * (1 - 0.10 * (abs(b) == 1)), b * wide * round_
+                X, Z = x0 + x * math.cos(tilt) - z * math.sin(tilt), z0 + x * math.sin(tilt) + z * math.cos(tilt)
+                v.append(list(self.surface(X, Z) + self.out(X, Z) * (0.0004 if abs(a) == 1 or abs(b) == 1 else 0.0016)))
+                uv.append(((728 + a * 62) / 1024, (292 + b * 30) / (1024 + STRIP)))
+        for i in range(8):
+            for j in range(3):
+                k = i * 4 + j
+                tri += [(k, k + 4, k + 5), (k, k + 5, k + 1)]
+        return np.array(v), uv, tri
 
     def brows(self, side, b=None, at=None):
         b = b or BROWS[self.g]
@@ -877,6 +1124,34 @@ class Face:
             if k != m and k + 1 != m: tri.append((m, k, k + 1) if wind < 0 else (m, k + 1, k))
         return shapes, uv, tri
 
+def drape(v, body, top):
+    """Braids that hang into the shoulders come to the front and lie on the shirt, in one piece per side."""
+    tree = BVHTree.FromPolygons([tuple(p) for p in body[0]], body[1])
+    for side in (-1, 1):
+        mine = (v[:, 0] * side > 0.05) & (v[:, 2] < top + 0.12)
+        rows = np.arange(v[mine, 2].min(), top + 0.02, 0.02)
+        push = np.zeros(len(rows))
+        for i, z in enumerate(rows):
+            near = mine & (np.abs(v[:, 2] - z) < 0.015)
+            if near.sum() < 3: continue
+            for x in np.percentile(v[near, 0], (25, 50, 75)):
+                at = tree.ray_cast(Vector((x, -2, z)), Vector((0, 1, 0)))[0]
+                if at: push[i] = max(push[i], np.percentile(v[near, 1], 60) - at.y)
+        if push.max() <= 0: continue
+        print("   braid", side, "comes forward", push.max().round(3))
+        v[mine, 1] -= push.max() * np.array([1 - smooth(top, top + 0.12, z) for z in v[mine, 2]])
+    return v
+
+def nearest(v, p, count):
+    """The nearest points of p for every v, as numbers and distances. In small steps, for computers with little memory."""
+    idx, dist = [], []
+    for a in range(0, len(v), 200):
+        d = np.linalg.norm(v[a:a + 200, None] - p[None], axis=2)
+        i = np.argsort(d, axis=1)[:, :count]
+        idx.append(i)
+        dist.append(np.take_along_axis(d, i, 1))
+    return np.concatenate(idx), np.concatenate(dist)
+
 def turned(v, tri):
     """Smooth normals."""
     n = np.zeros_like(v)
@@ -904,7 +1179,7 @@ class Part:
             p, *ironed = self.face.iron(p)
             p = self.face.tuck(p)
         # weights: 28 bones become 15
-        w = np.zeros((nv, 16))
+        w = np.zeros((nv, 17))
         full = {}                                          # original weight of what bends down with the arms
         names = {q.index: q.name.split(":")[-1] for q in o.vertex_groups}
         for v in me.vertices:
@@ -915,26 +1190,6 @@ class Part:
         # The relaxed arms.
         A = np.tile(np.eye(4), (nv, 1, 1))
         for bone, m in bend.items(): A += w[:, bone, None, None] * (np.array(m) - np.eye(4))
-        # Features of the face become soft bones, so the painted face can blink, frown and shout.
-        if uv_point is None and not o.name.startswith("Hair"):
-            f = FACE[g]
-            front = 1 - smooth(f["front"][1], f["front"][0], p[:, 1])
-            left = {BROW_R: zone(p, f["brows"][0], f["brow"], 0.45) * front, BROW_L: zone(p, f["brows"][1], f["brow"], 0.45) * front,
-                    EYES: np.maximum(zone(p, f["eyes"][0], f["eye"], 0.6), zone(p, f["eyes"][1], f["eye"], 0.6)) * front,
-                    MOUTH: zone(p, f["mouth"], f["lips"], 0.7) * front}
-            corner = smooth(0.25, 0.95, np.abs(p[:, 0] - f["mouth"][0]) / f["lips"][0]) * left[MOUTH]
-            left[SMILE] = corner
-            left[MOUTH] = left[MOUTH] - corner
-            brows = np.maximum(left[BROW_L], left[BROW_R])
-            left[EYES] = left[EYES] * (1 - brows)
-            if self.face:                       # only the new eyebrows and lips move
-                for k in (BROW_L, BROW_R, MOUTH, SMILE): left[k] = left[k] * 0
-            for k, x in left.items():
-                x = x * w[:, HEAD]
-                w[:, k] += x
-            extra = sum(left.values())
-            w[:, HEAD] *= np.clip(1 - extra, 0, 1)
-            w /= w.sum(1, keepdims=True)
         order = np.argsort(-w, axis=1)[:, :4]
         top = np.take_along_axis(w, order, 1)
         top /= top.sum(1, keepdims=True)
@@ -948,28 +1203,9 @@ class Part:
                 k.data.foreach_get("co", c)
                 d = (c - co).reshape(-1, 3) @ M[:3, :3].T
                 name = "_".join(k.name.split("_")[:2])
-                if name[:2] == "FX" or self.face and name[:4] in ("Nose", "Brow", "Mout"): continue
+                if name[:4] != "Body": continue
                 kn = (np.array(k.normals_vertex_get()).reshape(-1, 3) - still) @ N3.T
                 deltas[name] = (np.einsum("nij,nj->ni", A[:, :3, :3], d), np.einsum("nij,nj->ni", A[:, :3, :3], kn))
-        if self.face and any(self.face.lip):
-            # The patch of skin around the lips follows the eyes less than the cheek beside it, which tears the two apart.
-            patch = np.zeros(nv, bool)
-            for i, lip in enumerate(self.face.lip):
-                if lip: patch[list(self.face.tris[i])] = True
-            skin = np.nonzero(~patch & (p[:, 1] < self.face.c.y + 0.06) & (p[:, 2] > FACE[g]["mouth"][1] - 0.12))[0]
-            mine = np.nonzero(patch)[0]
-            dist = np.linalg.norm(p[mine][:, None] - p[skin][None], axis=2)
-            idx = np.argsort(dist, axis=1)[:, :8]
-            near = np.take_along_axis(dist, idx, 1)
-            share = 1 / (near + 0.002) ** 2
-            share /= share.sum(1, keepdims=True)
-            fade = (1 - smooth(0.0, 0.05, near[:, :1]))
-            for name, (d, dn) in deltas.items():
-                if name[:4] != "Eyes": continue
-                old = np.linalg.norm(d[mine], axis=1).max()
-                d[mine] = np.einsum("nk,nkj->nj", share, d[skin[idx]]) * fade
-                dn[mine] = np.einsum("nk,nkj->nj", share, dn[skin[idx]]) * fade
-                print("  ", name, "patch moved", round(old, 4), "now", round(np.linalg.norm(d[mine], axis=1).max(), 4), "skin", round(np.linalg.norm(d[skin], axis=1).max(), 4))
         self.near_shapes = (p, w, deltas)
         uvs = me.uv_layers.active.data if me.uv_layers and uv_point is None else None
         lookup, source = {}, []
@@ -1029,24 +1265,22 @@ class Part:
         used = sorted({i for t in tri for i in t})
         new = {i: k for k, i in enumerate(used)}
         v, n, uv, tri = v[used], n[used], [uv[i] for i in used], [tuple(new[i] for i in t) for t in tri]
-        dist = np.linalg.norm(v[:, None] - p[None], axis=2)
-        idx = np.argsort(dist, axis=1)[:, :5]
-        k = 1 / (np.take_along_axis(dist, idx, 1) + 0.002) ** 2
+        idx, dist = nearest(v, p, 5)
+        k = 1 / (dist + 0.002) ** 2
         k /= k.sum(1, keepdims=True)
         blend = lambda a: np.einsum("nk,nkj->nj", k, a[idx])
         self.add_new(v, n, uv, blend(w), tri, {name: (blend(d), blend(dn)) for name, (d, dn) in deltas.items() if name[:4] == "Eyes"})
         print("   shell", len(v), "vertices", len(tri), "triangles")
         if back:
             v, n, uv, tri = self.face.skull(back)
-            dist = np.linalg.norm(v[:, None] - p[None], axis=2)
-            idx = np.argsort(dist, axis=1)[:, :5]
+            idx, _ = nearest(v, p, 5)
             k = np.full(idx.shape, 0.2)
             self.add_new(v, n, uv, blend(w), tri, {name: (blend(d), blend(dn)) for name, (d, dn) in deltas.items() if name[:4] == "Body"})
         start = len(self.tri)
         self.tri += self.eyes
         print("   eyes", len(self.eyes) // 3, "triangles")
         def styles(shapes, uv, tri, bone, name):
-            weights = np.zeros((len(uv), 16))
+            weights = np.zeros((len(uv), 17))
             weights[:, bone] = 1
             normals = [turned(s, tri) for s in shapes]
             if name == "Nose":              # small and round: soft shading, or its underside looks like a hole
@@ -1054,13 +1288,13 @@ class Part:
                 normals = [(k + ground * 0.3) / np.linalg.norm(k + ground * 0.3, axis=1, keepdims=True) for k in normals]
             self.add_new(shapes[0], normals[0], uv, weights, tri, {"%s_%02d" % (name, i): (shapes[i] - shapes[0], normals[i] - normals[0]) for i in range(1, len(shapes))})
         styles(*self.face.nose(), HEAD, "Nose")
-        if self.face.g == "m":
-            for side in (-1, 1):
-                (v,), uv, tri = self.face.lashes(side)
-                near = np.argsort(np.linalg.norm(v[:, None] - p[None], axis=2), axis=1)[:, :6]
-                weights = np.zeros((len(v), 16))
-                weights[:, EYES] = 1
-                self.add_new(v, turned(v, tri), uv, weights, tri, {name: (d[near].mean(1), dn[near].mean(1) * 0) for name, (d, dn) in deltas.items() if name[:4] == "Eyes"})
+        for side in (-1, 1):
+            shapes, uv, weights, tri, self.closing = self.face.eye(side)
+            normals = [np.array([list(self.face.out(q[0], q[2])) for q in s]) for s in shapes]
+            self.add_new(shapes[0], normals[0], uv, weights, tri, {"Eyes_%02d" % i: (shapes[i] - shapes[0], normals[i] - normals[0]) for i in range(1, len(shapes))})
+        if self.face.g in PLASTER:
+            v, uv, tri = self.face.plaster()
+            self.add_new(v, turned(v, tri), uv, np.tile(np.eye(17)[HEAD], (len(v), 1)), tri)
         styles(*self.face.brows(-1), BROW_R, "Brows")
         styles(*self.face.brows(1), BROW_L, "Brows")
         shapes, normals, uv, weights, tri = self.face.mouth()
@@ -1099,9 +1333,8 @@ def main(g):
     mid = lambda i, k: (f[k][0][i] + f[k][1][i]) / 2
     y = f["front"][1] - 0.09
     rest = [hips, bones["Spine"], bones["Head"], (f["brows"][1][0], y, f["brows"][1][1]), (f["brows"][0][0], y, f["brows"][0][1]), (0, y, mid(1, "eyes")), (f["mouth"][0], y, f["mouth"][1]),
-            bones["LeftArm"], elbows[FORE_L], bones["RightArm"], elbows[FORE_R], bones["LeftUpLeg"], bones["LeftLeg"], bones["RightUpLeg"], bones["RightLeg"], (f["mouth"][0], y, f["mouth"][1])]
+            bones["LeftArm"], elbows[FORE_L], bones["RightArm"], elbows[FORE_R], bones["LeftUpLeg"], bones["LeftLeg"], bones["RightUpLeg"], bones["RightLeg"], (f["mouth"][0], y, f["mouth"][1]), (0, y, mid(1, "eyes"))]
     rest = [[round((q[0] - origin.x) * SCALE, 4), round(q[2] * SCALE, 4), round(-(q[1] - origin.y) * SCALE, 4)] for q in map(Vector, rest)]
-    with open(os.path.join(OUT, g + "_rest.json"), "w") as h: json.dump(rest, h)
     skins = [pixels("%s texture | %s" % (word, s), 1024) for s in SKINS]
     obj = bpy.data.objects
     if g == "m":
@@ -1117,6 +1350,7 @@ def main(g):
             part.add(model, g, bend, drop=drop)
             part.add_face((brow, scalp) if name == "m_base" else ())
             part.save(name, origin)
+            closing = part.closing
         for i, t in enumerate(face.textures()): save_png(t, os.path.join(OUT, "m_skin%d.png" % i))
         face.round_head(scalp)
     else:
@@ -1125,9 +1359,15 @@ def main(g):
         base.add(obj["Female_Standard_Base"], g, bend, drop=lambda p, i: i in base.face.dropped)
         base.add_face()
         base.save("f_base", origin)
+        closing = base.closing
+        body = np.concatenate(base.v), [base.tri[k:k + 3] for k in range(0, len(base.tri), 3)]
         face = base.face
         for i, t in enumerate(face.textures()): save_png(t, os.path.join(OUT, "f_skin%d.png" % i))
         face.round_head(next(o for o in obj if o.name.startswith("Hair_Underlayer")))
+    # After the bones: how the eyelids close, per style of eye. Way down, way back, and how much that grows.
+    rest += [[round(x * SCALE, 5) for x in c[:3]] for c in closing] + [[round(c[3] * SCALE, 5), 0, 0] for c in closing]
+    print("closing", [[round(x, 3) for x in c] for c in closing])
+    with open(os.path.join(OUT, g + "_rest.json"), "w") as h: json.dump(rest, h)
     if os.environ.get("BODY_ONLY"): return
     for o in sorted((o for o in obj if re.match(r"Hair_\d\d_", o.name)), key=lambda o: o.name):
         i = int(o.name[5:7])
@@ -1137,8 +1377,9 @@ def main(g):
         h = Part()
         h.add(o, g, bend)
         h.v[-1] = face.lay(h.v[-1])
+        if "Braids" in o.name: h.v[-1] = drape(h.v[-1], body, bones["LeftArm"].z + 0.03)
         v, n, uv, tri = face.under_hair(hair_patch(tex))
-        w = np.zeros((len(v), 16))
+        w = np.zeros((len(v), 17))
         w[:, HEAD] = 1
         h.add_new(v, n, uv, w, tri)
         h.save("%s_hair%02d" % (g, i), origin)

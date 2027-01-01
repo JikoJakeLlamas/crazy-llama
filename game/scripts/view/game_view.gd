@@ -209,6 +209,7 @@ func _physics_process(_dt: float) -> void:
 	if phase != MatchSim.Phase.PLAY and phase != MatchSim.Phase.OVERTIME:
 		mv = Vector2.ZERO
 		press = 0
+	if press & Defs.B_JUMP and pred.me.on_floor and pred.me.state == St.NORMAL and pred.me.energy < Defs.bal.jump_energy: hud.weak()
 	Net.send_input(pred.tick(mv, press))
 
 func _unhandled_key_input(e: InputEvent) -> void:
@@ -224,7 +225,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_I, KEY_F: _press |= Defs.B_THROW
 		KEY_O, KEY_G: _press |= Defs.B_DROP
 		KEY_SPACE: _press |= Defs.B_JUMP
-		KEY_SHIFT: _press |= Defs.B_DODGE
+		KEY_Q: _press |= Defs.B_DODGE
 
 func latest() -> Snap:
 	return snaps[-1] if not snaps.is_empty() else null

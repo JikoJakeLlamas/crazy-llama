@@ -196,8 +196,8 @@ func _draw() -> void:
 		draw_style_box(Ui.box(Color(0.075, 0.06, 0.155, 0.62), 14), Rect2(z[2] - Vector2(26, 26), Vector2(52, 52)))
 		draw_texture_rect(Icons.tex(z[0]), Rect2(z[2] - Vector2(12, 12), Vector2(24, 24)), false, Color(1, 1, 1, 0.35 if full else 1.0))
 	if not touch:
-		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge, hold to run   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
-		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   Shift dodge, hold to run   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
+		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
+		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
 		return
 	for i in _buttons.size(): _draw_button(_buttons[i], i == 0, u)
 

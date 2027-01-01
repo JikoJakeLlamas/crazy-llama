@@ -95,7 +95,7 @@ func test_arena() -> void:
 				var head := Vector2(w[2], w[3])
 				var d := (head - foot).normalized()
 				var p := _walker(a, foot + d.orthogonal() * side * (0.5 if i == 2 else 1.0) - d * 0.4)
-				var n := roundi(foot.distance_to(head) / 6.0 * 30.0) + 6
+				var n := roundi(foot.distance_to(head) / Defs.bal.walk_speed * 30.0) + 6
 				for k in n: p.step(d, 0, a, k * DT)
 				ok(absf(p.pos.y - w[4]) < 0.5, "%s: way up from %s, got to %s" % [a.title, foot, p.pos])
 				for k in n: p.step(-d, 0, a, k * DT)
@@ -120,8 +120,8 @@ func test_arena() -> void:
 		var a := Arena.get_arena(w[0])
 		var p := _walker(a, Vector2(w[1], w[2]))
 		var to := Vector2(w[3], w[4])
-		for k in 120: p.step((to - Vector2(p.pos.x, p.pos.z)).limit_length(1.0), 0, a, k * DT)
-		ok(Vector2(p.pos.x, p.pos.z).distance_to(to) < 0.6 and p.pos.y < 0.6, "%s: one can walk under the deck, %s" % [a.title, p.pos])
+		for k in roundi(720.0 / Defs.bal.walk_speed): p.step((to - Vector2(p.pos.x, p.pos.z)).limit_length(1.0), 0, a, k * DT)
+		ok(Vector2(p.pos.x, p.pos.z).distance_to(to) < 0.1 + Arena.BELT_SPEED / Defs.bal.walk_speed and p.pos.y < 0.6, "%s: one can walk under the deck, %s" % [a.title, p.pos])
 	# Moving floors
 	var f := Arena.get_arena(0)
 	for w: Array in [[6,30, 1,0], [45,30, 1,0], [30,52, 0,-1], [30,14, 0,-1]]:
@@ -384,7 +384,7 @@ func _disarm_tests() -> void:
 				if at.distance_to(q) > 2.0 or m.arena.solid(at + Vector3.UP * 0.5) or (m.arena.is_danger(at) and not m.arena.is_danger(q)): bad += 1
 		ok(bad == 0, "arena %d: %d lost weapons" % [i, bad])
 
-## Running empties the energy in 1.5 seconds, 10 seconds fill it, throwing a player takes 60%.
+## Running empties the energy in 1 second, 10 seconds fill it, a jump takes 20%, throwing a player 60%.
 func _energy_tests() -> void:
 	var b := Defs.bal
 	var s := duel()
@@ -405,8 +405,9 @@ func _energy_tests() -> void:
 		secs += DT
 		fastest = maxf(fastest, absf(p.vel.x))
 		worst = maxf(worst, maxf(pred.me.pos.distance_to(p.pos), absf(pred.me.energy - p.energy)))
-	ok(absf(secs - 1.5) < 0.1, "running empties the energy in %.2f s" % secs)
+	ok(absf(secs - 1.0) < 0.07, "running empties the energy in %.2f s" % secs)
 	ok(absf(fastest - b.walk_speed * b.run_speed_mul) < 0.05, "running is %.1f m/s" % fastest)
+	ok(is_equal_approx(b.walk_speed, 4.8), "walking is a fifth slower than the 6 m/s of before")
 	ok(worst < 0.02, "the client predicts running, off by %.3f" % worst)
 	fastest = 0.0
 	for i in 12:
@@ -423,6 +424,25 @@ func _energy_tests() -> void:
 	p.item = 10; p.item_uses = 1
 	for i in 10: press(s, 0, Defs.B_RUN, Vector2(0, 1))
 	ok(p.energy == 1.0 and not p.running, "no running with something heavy")
+	# RUN starts at once, without the hop of a dodge
+	s = duel()
+	p = s.players[0]
+	p.invincible_t = 9.0
+	press(s, 0, Defs.B_RUN, Vector2(0, 1))
+	ok(p.state == St.NORMAL and p.running and p.on_floor and absf(p.vel.z) > b.walk_speed, "running starts at once, %.1f m/s" % absf(p.vel.z))
+	# jumping
+	for e in [1.0, 0.2, 0.15]:
+		s = duel()
+		p = s.players[0]
+		pred = Predictor.new(s.arena)
+		pred.me.slot = 0
+		p.energy = e
+		pred.correct(s.tick, s.own_snapshot(0), p.yaw)
+		pred.tick(Vector2.ZERO, Defs.B_JUMP)
+		press(s, 0, Defs.B_JUMP)
+		ok(p.on_floor == (e < 0.2), "a jump with %d%% energy" % roundi(e * 100))
+		ok(absf(p.energy - (e - 0.2 if e >= 0.2 else e)) < 0.01, "leaves %d%%" % roundi(p.energy * 100))
+		ok(pred.me.on_floor == p.on_floor and absf(pred.me.energy - p.energy) < 0.01, "and the client knows")
 	# lifting and throwing
 	s = duel()
 	p = s.players[0]

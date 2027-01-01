@@ -234,7 +234,7 @@ func _avatars() -> void:
 	for g in [0, 1, 0]:
 		r.set_character(Avatar.with(Avatar.random(), Avatar.GENDER, g), g == 1)
 		r.animate(0.03)
-		ok(r.rest.size() == Rig.B.size() and r.skel.get_bone_global_rest(Rig.B.HEAD).origin.is_equal_approx(r.rest[Rig.B.HEAD]), "bones fit body %d" % g)
+		ok(r.rest.size() == Rig.B.size() + 2 * Avatar.COUNT[Avatar.EYES] and r.skel.get_bone_global_rest(Rig.B.HEAD).origin.is_equal_approx(r.rest[Rig.B.HEAD]), "bones fit body %d" % g)
 	r.free()
 
 ## The poop shows on the face while it lasts, in every state, and is gone afterwards.
@@ -352,7 +352,7 @@ func _menus() -> void:
 	for n in Icons.SHAPES: ok(Icons.tex(n).get_width() == 96, "icon " + n)
 	app.queue_free()
 
-## The bar floats above the head, shows losses at once with a trail behind, and heals smoothly.
+## The bar hangs below the feet, shows losses at once with a trail behind, and heals smoothly.
 func _health(g: GameView, sim: MatchSim) -> void:
 	var b := HealthBar.new()
 	b.update(1.0, 0.016)
@@ -371,14 +371,11 @@ func _health(g: GameView, sim: MatchSim) -> void:
 	ok(HealthBar.texture().get_size() == Vector2(256, 256), "the picture of the bar")
 	ok(g.hud.bars.size() == g.info.size(), "a bar for everyone")
 	var s := g.latest()
-	for chr in 24:
-		var look := Avatar.random()
-		ok(g.hud._bar_height(5, s) > Avatar.mesh(look).get_aabb().end.y + 0.25, "the bar is above the hair")
-	s.item[5] = 10
-	ok(g.hud._bar_height(5, s) > 1.5 + Defs.item(10).radius * 2.0, "above what is carried")
-	s.item[5] = 0
+	for i in [g.me, 5]:
+		var feet := g.cam.unproject_position(g.shown[i]).y
+		ok(g.hud.bar_place(i, s).y > feet + 6.0, "the bar is below the feet, by %d pixels" % (g.hud.bar_place(i, s).y - feet))
 	s.hold[5] = 6
-	ok(g.hud._bar_height(5, s) > 1.25 + g.hud._bar_height(6, s) + 0.4, "above the bar of who is carried")
+	ok(g.hud.bar_place(6, s).y > g.hud.bar_place(5, s).y + 25.0 * g.hud.size.y / 720.0, "whoever is carried has it below the bar of the carrier")
 	s.hold[5] = -1
 
 ## Every effect of the VFX pack belongs to something that happens in the game, and far ones are skipped.

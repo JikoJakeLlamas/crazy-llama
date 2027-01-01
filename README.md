@@ -23,7 +23,7 @@ After cloning the repository, once:
 
 Builds (`build/`), Godot and signing keys are never committed, see `.gitignore`.
 
-Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, Shift dodge, hold Shift to run. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
+Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, hold Shift to run, Q dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
 
 Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, roundhouse, drop kick and so on). The host picks one at random, never the same twice in a row; damage, timing and reach do not change. The poses are in `rig.gd` (`_punch`, `_kick`), the number of looks in `defs.gd` (`MOVES`). See them all with `./shots.sh <folder> moves`.
 
@@ -73,6 +73,8 @@ The Blender files are only read, never saved. The converter needs the same objec
 3. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game --import`
 
 The eyebrows and noses in the files hardly differ from each other, so the converter cuts them out and builds its own: change their shapes in `BROWS` and `NOSES`, and the edge of the short hair below every hairdo in `HAIRLINE`, at the top of `avatars_from_blend.py`.
+
+The eyes are made by the converter too: six styles per gender in `EYES_NEW` (shape, iris, lashes), with eyelids that really close (`Face.eye`, two more soft bones). The painted front of the face in the files, with its baked shadows and stains, is replaced by one smooth skin (`Face.clear`). Scraps of hair around the ears go under the skin (`Face.lay`) and the double braids are laid over the shirt (`drape`).
 
 The six closed mouths follow the lip lines measured in the files (`MOUTHS`), but are built by the converter: in the files they sit on a patch of skin in a slightly different colour, and they cannot open. Here the lower lip and the corners are two soft bones, which `rig.gd` uses to shout, laugh and frown. Creases in the jaw of the files are smoothed (`Face.iron`). The animation clips and `FX_` face shapes of the files are not used; the game has its own animations.
 
@@ -138,7 +140,7 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
 - Whoever was grabbed cannot be grabbed again by anyone for 3 seconds, counted from when they are back on their feet (`regrab_immunity` in `balance.gd`).
-- Energy: running (1.4 times as fast) empties it in 1.5 seconds, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
+- Energy: running (1.75 times as fast as walking) empties it in 1 second, a jump takes 20% and is not possible with less, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
 - The hit of an enemy knocks a weapon out of the hands. It lands up to 1.7 m away and anyone can take it after 0.45 seconds, with the uses it had left. Potions, shields and the like stay, and so does everything while a shield takes the whole blow (`disarm_chance`, `disarm_distance`, `disarm_wait` in `balance.gd`).
 - Poop on the face covers the eyes for 3.5 seconds: the screen is smeared and the map is hidden. Walking, running and hitting work as usual, only the aiming help is gone.
 - A rocket flies up to 8 m. Every thrown item stops within 5 m, rolling included.
@@ -146,8 +148,9 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 
 ## Known issues
 
+- Health, energy and name hang below the feet of each character (`Hud.bar_place`), so that nothing covers the avatars.
 - Everyone wears the same clothes, because each file holds one outfit. Teams differ by ring, name and health bar colour.
-- The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head. Very close up, faint uneven spots remain on the eyelids.
+- The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head.
 - **Placeholder art:** the approved icon and a llama model were not supplied. The llama, `icon.png` and `icon_fg.png` are stand-ins.
 - Not yet run on any phone, iPhone, real hotspot or internet server. Frame rate, heat and touch feel there are unknown.
 - The Docker and systemd files have not been run.

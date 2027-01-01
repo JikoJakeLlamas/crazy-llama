@@ -2,6 +2,7 @@ class_name Hud
 extends Control
 ## All in-match 2D: health bars, names, scores, timer, minimap, popups and the kill feed.
 var game: GameView
+const FRONT := Vector3(0.36, 0.0, 0.36)      # towards the camera
 var bars: Array[HealthBar] = []
 var _dead: Array[bool] = []
 var _pops: Array = []      # [text, world pos, colour, scale, age]
@@ -106,8 +107,6 @@ func _update_bars(s: GameView.Snap, dt: float) -> void:
 		if _dead[i] or dead: bars[i].reset(hp)
 		else: bars[i].update(hp, dt)
 		_dead[i] = dead
-		var up := _bar_height(i, s)
-		bars[i].height = lerpf(bars[i].height, up, 1.0 - exp(-12.0 * dt)) if bars[i].height > 0.0 else up
 
 func _text(at: Vector2, s: String, fs: int, col: Color, center := true, outline := 6) -> void:
 	var f := Ui.font()
@@ -171,13 +170,13 @@ func _feed_line(f: Array, y: float, a: float, u: float) -> void:
 	x -= 5 * u + Ui.font().get_string_size(game.info[f[0]].name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	_text(Vector2(x, y), game.info[f[0]].name, fs, c, false, 4)
 
-## How far above the feet the bar floats: clear of the hair, and of anything carried overhead.
-func _bar_height(i: int, s: GameView.Snap) -> float:
-	var up := 2.6
-	var carried := s.hold[i]
-	if carried >= 0: up = 4.55     # above the bar of the one being carried
-	elif s.item[i] > 0 and Defs.item(s.item[i]).heavy and s.item[i] != 2: up = 1.9 + Defs.item(s.item[i]).radius * 2.0 * maxf(1.0, ObjectSizes.held(s.item[i])) if Defs.item(s.item[i]).kind != ItemDef.Kind.MELEE else up
-	return maxf(up, 2.6)
+## Where the bar of somebody hangs: on the ground just in front of the feet, so that it never hides a body.
+## Whoever is being carried has it below the bars of the one who carries.
+func bar_place(i: int, s: GameView.Snap) -> Vector2:
+	var u := size.y / 720.0
+	var by := s.hold.find(i)
+	var at := game.cam.unproject_position(game.shown[i if by < 0 else by] + FRONT)
+	return at + Vector2(0, (6.0 if by < 0 else 42.0) * u)
 
 func _bars(s: GameView.Snap, u: float) -> void:
 	for n in game.rigs.size():
@@ -185,19 +184,16 @@ func _bars(s: GameView.Snap, u: float) -> void:
 		var st := s.state[i] & 15
 		if st == SimPlayer.St.DEAD or not game.rigs[i].visible: continue
 		var bar := bars[i]
-		var top := game.shown[i] + Vector3(0, bar.height, 0)
 		if not game.cam.is_position_in_frustum(game.shown[i] + Vector3.UP): continue
 		var mine := i == game.me
-		var w := (92.0 if mine else 62.0) * u
-		var at := game.cam.unproject_position(top)
-		if mine: at.y -= 9.0 * u          # room for the energy below
-		at.y = maxf(at.y, 30.0 * u)       # still readable at the upper edge
+		var w := (84.0 if mine else 58.0) * u
+		var at := bar_place(i, s)
 		var team := Defs.team_color(game.info[i].team, game.ffa) if not game.ffa else Color(0.98, 0.36, 0.3)
 		bar.draw(self, at, w, mine, team, s.flags[i])
 		if mine:
-			HealthBar.draw_energy(self, at + Vector2(3, 17) * u, 78.0 * u, game.pred.me.energy, game.pred.me.tired, Defs.bal.throw_player_energy, _weak)
-			_text(at + Vector2(3 * u, 5 * u), str(s.hp[i]), int(14 * u), Color.WHITE, true, 5)
-		_text(at - Vector2(0, (15 if mine else 11) * u), "YOU" if mine else game.info[i].name, int((17 if mine else 13) * u), Color(1, 0.95, 0.4) if mine else Color(1, 1, 1, 0.95), true, 5)
+			HealthBar.draw_energy(self, at + Vector2(0, 9) * u, 78.0 * u, game.pred.me.energy, game.pred.me.tired, Defs.bal.throw_player_energy, _weak)
+			_text(at + Vector2(58 * u, 5 * u), str(s.hp[i]), int(14 * u), Color.WHITE, true, 5)
+		_text(at + Vector2(0, (27 if mine else 16) * u), "YOU" if mine else game.info[i].name, int((15 if mine else 12) * u), Color(1, 0.95, 0.4) if mine else Color(1, 1, 1, 0.95), true, 5)
 
 func _top(u: float) -> void:
 	var secs := maxi(0, ceili(game.phase_t))

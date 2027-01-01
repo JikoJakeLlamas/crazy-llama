@@ -70,10 +70,14 @@ static func material(texture: String, clean := false) -> StandardMaterial3D:
 	if not _materials.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_texture = load("res://avatars/%s.png" % texture)
-		m.albedo_color = Color(0.8, 0.78, 0.81) if clean else Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
+		m.albedo_color = Color(0.88, 0.855, 0.885) if clean else Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
 		m.texture_repeat = false      # the lowest rows would mix with the top of the picture
 		m.roughness = 0.75
 		m.metallic_specular = 0.25
+		if clean:      # light runs softly round the cheeks and the jaw
+			m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+			m.roughness = 0.7      # also how far the light wraps, and how much it pales
+			m.metallic_specular = 0.12
 		m.disable_receive_shadows = clean
 		_materials[key] = m
 	return _materials[key]

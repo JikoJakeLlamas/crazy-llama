@@ -53,7 +53,7 @@ func _part(dir: String, id: String) -> void:
 	var err := ResourceSaver.save(p, "res://avatars/%s.res" % id, ResourceSaver.FLAG_COMPRESS)
 	# The light copy starts at a coarser level and keeps only the vertices that level uses.
 	# Bodies keep more, and lose detail later, because their texture has many seams that smear when triangles get large.
-	var limit := 1000 if "hair" in id else 5600
+	var limit := 1000 if "hair" in id else 6300
 	var from := 0
 	while from < levels.size() - 1 and levels[from][1].size() / 3 > limit: from += 1
 	var light := _only(p, levels, from)

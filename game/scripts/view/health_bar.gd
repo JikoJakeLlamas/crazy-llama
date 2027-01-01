@@ -4,15 +4,15 @@ extends RefCounted
 ## of the lost health, shines when healed and beats like a heart when it is nearly empty.
 ## All bars share one drawn picture, so twenty of them cost a single draw.
 
-const FRAME := Rect2(0, 0, 200, 48)
-const FILL := Rect2(0, 48, 200, 48)
-const GLASS := Rect2(0, 96, 200, 48)
-const GLOW := Rect2(0, 144, 232, 80)
+const FRAME := Rect2(0, 0, 200, 24)
+const FILL := Rect2(0, 48, 200, 24)
+const GLASS := Rect2(0, 96, 200, 24)
+const GLOW := Rect2(0, 144, 232, 56)
 const HEART := Rect2(200, 0, 56, 56)
 const SHIELD := Rect2(200, 56, 56, 56)
 const BOLT := Rect2(200, 112, 28, 28)
 const STAR := Rect2(228, 112, 28, 28)
-const INSET := 6.0        # from the edge of the frame to the health inside, in picture pixels
+const INSET := 4.5        # from the edge of the frame to the health inside, in picture pixels
 const OK := Color(0.36, 0.93, 0.34)
 const LOW := Color(1.0, 0.27, 0.22)
 const ENERGY := Color(0.25, 0.82, 1.0)
@@ -23,7 +23,6 @@ var hp := 1.0           # shown health, 0..1
 var trail := 1.0        # the pale part that follows it down
 var hit := 0.0          # 1 at the moment of a hit, then falling
 var heal := 0.0
-var height := 0.0       # above the feet, in metres
 var _wait := 0.0
 var _t := randf() * 5.0
 
@@ -69,20 +68,20 @@ func draw(c: CanvasItem, mid: Vector2, w: float, mine: bool, team: Color, flags:
 	_part(c, tex, mid, k, hp, trail, Color(1.0, 0.95, 0.75) if _wait > 0.0 else Color(1.0, 0.62, 0.25))
 	_part(c, tex, mid, k, 0.0, hp, tint.lerp(Color.WHITE, maxf(hit * hit * 0.85, heal * 0.45)))
 	_put(c, tex, GLASS, mid, k, Color.WHITE)
-	if mine: _put(c, tex, HEART, mid - Vector2(FRAME.size.x / 2 - 2, 0) * k, k * (1.0 + 0.22 * beat + 0.25 * hit), Color.WHITE)
-	var x := FRAME.size.x / 2 + 16.0
-	for f in [[4, SHIELD, 0.62, Color.WHITE], [8, STAR, 1.25, Color(1, 0.88, 0.25)], [16, BOLT, 1.25, Color(1, 0.88, 0.25)]]:
+	if mine: _put(c, tex, HEART, mid - Vector2(FRAME.size.x / 2 - 2, 0) * k, k * (0.72 + 0.16 * beat + 0.18 * hit), Color.WHITE)
+	var x := FRAME.size.x / 2 + (66.0 if mine else 16.0)      # your own has the number there
+	for f in [[4, SHIELD, 0.55, Color.WHITE], [8, STAR, 1.1, Color(1, 0.88, 0.25)], [16, BOLT, 1.1, Color(1, 0.88, 0.25)]]:
 		if flags & f[0]:
 			_put(c, tex, f[1], mid + Vector2(x, 0) * k, k * f[2], f[3])
 			x += 32.0
 
 ## The energy of the player below the health: `warn` (1 to 0) shakes it. The mark is what lifting someone takes.
 static func draw_energy(c: CanvasItem, mid: Vector2, w: float, now: float, tired: bool, need: float, warn: float) -> void:
-	var h := w * 0.105
+	var h := w * 0.06
 	mid.x += sin(warn * 40.0) * warn * w * 0.05
 	var tint := TIRED.lerp(Color.WHITE, 0.35 + 0.35 * sin(Time.get_ticks_msec() * 0.012)) if tired or warn > 0.0 else ENERGY
 	var whole := Rect2(mid - Vector2(w, h) / 2, Vector2(w, h))
-	var edge := w * 0.022
+	var edge := w * 0.016
 	c.draw_style_box(Ui.box(Color(0.09, 0.07, 0.16), ceili(h)), whole.grow(edge))
 	var full := Rect2(whole.position, Vector2(w * now, h))
 	if full.size.x > 1.0:
@@ -90,7 +89,7 @@ static func draw_energy(c: CanvasItem, mid: Vector2, w: float, now: float, tired
 		c.draw_style_box(Ui.box(Color(1, 1, 1, 0.4), ceili(h)), Rect2(full.position + Vector2(edge, h * 0.14), Vector2(maxf(0.0, full.size.x - edge * 2), h * 0.3)))
 	var x := whole.position.x + w * need
 	c.draw_line(Vector2(x, whole.position.y), Vector2(x, whole.end.y), Color(0.05, 0.03, 0.1, 0.8), maxf(1.0, edge))
-	c.draw_texture_rect_region(texture(), Rect2(Vector2(whole.position.x - h * 1.1, mid.y - h * 1.1), Vector2.ONE * h * 2.2), BOLT, tint.lightened(0.3))
+	c.draw_texture_rect_region(texture(), Rect2(Vector2(whole.position.x - h * 1.9, mid.y - h * 1.5), Vector2.ONE * h * 3.0), BOLT, tint.lightened(0.3))
 
 func _put(c: CanvasItem, tex: Texture2D, r: Rect2, mid: Vector2, k: float, col: Color) -> void:
 	c.draw_texture_rect_region(tex, Rect2(mid - r.size * k / 2, r.size * k), r, col)
@@ -108,29 +107,29 @@ static func texture() -> ImageTexture:
 	if _tex: return _tex
 	var im := Image.create(256, 256, false, Image.FORMAT_RGBA8)
 	var ink := Color(0.09, 0.07, 0.16)
-	for y in 48:
+	for y in 24:
 		for x in 200:
-			var d := _capsule(Vector2(x + 0.5, y + 0.5), Vector2(200, 48), 1.0)
-			var v := y / 47.0
+			var d := _capsule(Vector2(x + 0.5, y + 0.5), FRAME.size, 1.0)
+			var v := y / 23.0
 			# Frame: ink edge, a light rim, then the dark empty tube.
 			var c := ink
-			c = c.lerp(Color(0.98, 0.96, 1.0).lerp(Color(0.62, 0.62, 0.78), v), _in(d + 2.5) * (1.0 - _in(d + 5.0)))
-			c = c.lerp(Color(0.12, 0.1, 0.2).lerp(Color(0.25, 0.22, 0.36), v), _in(d + 6.5))
+			c = c.lerp(Color(0.98, 0.96, 1.0).lerp(Color(0.62, 0.62, 0.78), v), _in(d + 1.5) * (1.0 - _in(d + 3.0)))
+			c = c.lerp(Color(0.12, 0.1, 0.2).lerp(Color(0.25, 0.22, 0.36), v), _in(d + 4.0))
 			c.a = _in(d)
 			im.set_pixel(x, y, c)
 			# Health: light on top, darker below, tinted when drawn.
-			var i := _capsule(Vector2(x + 0.5, y + 0.5), Vector2(200, 48), 1.0 + INSET)
+			var i := _capsule(Vector2(x + 0.5, y + 0.5), FRAME.size, 1.0 + INSET)
 			var g := lerpf(1.0, 0.62, smoothstep(0.35, 0.95, v))
 			im.set_pixel(x, 48 + y, Color(g, g, g, _in(i)))
 			# Glass over it: a shine along the top and marks at every quarter.
-			var s := _capsule(Vector2(x + 0.5, (y + 0.5 - 9.0) * 48.0 / 18.0), Vector2(200, 48), 12.0) if y >= 9 and y < 27 else 9.0
-			var gl := Color(1, 1, 1, 0.5 * _in(s / 2.5) * lerpf(1.0, 0.35, clampf((y - 9) / 15.0, 0, 1)))
+			var s := _capsule(Vector2(x + 0.5, (y + 0.5 - 6.0) * 4.0), FRAME.size, 8.0) if y >= 6 and y < 12 else 9.0
+			var gl := Color(1, 1, 1, 0.5 * _in(s / 2.5) * lerpf(1.0, 0.35, clampf((y - 6) / 5.0, 0, 1)))
 			for q in [0.25, 0.5, 0.75]:
 				if absf(x - INSET - (200 - INSET * 2) * q) < 1.4 and _in(i) > 0.5: gl = Color(0.05, 0.03, 0.1, 0.45)
 			im.set_pixel(x, 96 + y, gl)
-	for y in 80:
+	for y in 56:
 		for x in 232:
-			var d := _capsule(Vector2(x + 0.5 - 16, y + 0.5 - 16), Vector2(200, 48), 0.0)
+			var d := _capsule(Vector2(x + 0.5 - 16, y + 0.5 - 16), FRAME.size, 0.0)
 			im.set_pixel(x, 144 + y, Color(1, 1, 1, pow(clampf(1.0 - d / 15.0, 0, 1), 1.8)))
 	for y in 56:
 		for x in 56:

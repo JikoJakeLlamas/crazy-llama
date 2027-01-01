@@ -122,7 +122,8 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 				if s == Arena.Surf.ICE: accel = b.ice_accel
 				else: accel = b.walk_accel if flat.length() <= sp + 0.01 else b.ground_accel
 			flat = flat.move_toward(mv * sp, accel * DT)
-		if press & Defs.B_JUMP and on_floor:
+		if press & Defs.B_JUMP and on_floor and energy >= b.jump_energy:
+			energy -= b.jump_energy
 			vel.y = b.jump_velocity
 			on_floor = false
 	elif state == St.LAUNCH:
