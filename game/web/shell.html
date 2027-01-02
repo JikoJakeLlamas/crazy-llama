@@ -14,12 +14,39 @@ body { position: fixed; inset: 0; color: #fff; font-family: system-ui, sans-seri
 #canvas { width: 100% !important; height: 100% !important; display: block; outline: none; touch-action: none; }
 /* iPhones zoom into the page when a text field has smaller letters than this. */
 input, textarea { font-size: 16px !important; }
-#status, #turn { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; box-sizing: border-box; text-align: center; background: linear-gradient(160deg, #1c1046, #a5307e 60%, #ff8a45); }
-#status h1 { margin: 0; font-size: clamp(34px, 9vmin, 84px); line-height: .92; font-style: italic; font-weight: 900; letter-spacing: -.02em; }
-#status h1 span { color: #ffc229; margin-right: .3em; }
-#bar { width: min(420px, 70vw); height: 12px; border-radius: 6px; background: #0005; overflow: hidden; }
-#bar i { display: block; height: 100%; width: 4%; border-radius: 6px; background: #ffc229; transition: width .2s; }
-#notice { display: none; max-width: 40em; padding: 14px 18px; border-radius: 14px; background: #140f28d9; line-height: 1.45; }
+#load { position: absolute; inset: 0; z-index: 3; overflow: hidden; text-align: center; background: linear-gradient(135deg, #1c1046, #a5307e 58%, #ff8a45); transition: opacity .4s; --u: calc(min(100vh, 72vw) / 720); }
+#load > * { position: absolute; left: 50%; translate: -50% 0; margin: 0; white-space: nowrap; text-shadow: 0 calc(3 * var(--u)) 0 #1a0c3380; }
+#turn { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; box-sizing: border-box; text-align: center; background: linear-gradient(160deg, #1c1046, #a5307e 60%, #ff8a45); }
+/* While the game prepares something, its own picture stands still. Transforms and opacity are moved by the browser itself, so
+   this page keeps going: everything that moves here uses nothing else. */
+#load #bands { left: -40%; translate: none; top: 0; width: 180%; height: 100%; background: repeating-linear-gradient(115deg, #ffffff0d 0 12.5vw, transparent 12.5vw 25vw); animation: bands 9s linear infinite; }
+#load h1 { top: calc(230 * var(--u)); font-size: calc(92 * var(--u)); line-height: .92; font-style: italic; font-weight: 900; letter-spacing: -.02em; }
+#load h1 span { color: #ffc229; margin-right: .3em; }
+#load #photo { top: calc(92 * var(--u)); width: calc(472 * var(--u)); height: calc(283 * var(--u)); border: calc(9 * var(--u)) solid #fff; border-radius: calc(16 * var(--u)); box-shadow: calc(8 * var(--u)) calc(10 * var(--u)) 0 #0005; background: center / cover; animation: sway 5s ease-in-out infinite alternate; }
+#load h2 { top: calc(402 * var(--u)); font-size: calc(52 * var(--u)); line-height: 1.1; font-style: italic; font-weight: 900; color: #ffc229; }
+#load #sub { top: calc(461 * var(--u)); font-size: calc(20 * var(--u)); font-weight: 700; }
+#bar { top: calc(575 * var(--u)); width: calc(620 * var(--u)); height: calc(18 * var(--u)); border: calc(5 * var(--u)) solid #0f0824c0; border-radius: calc(14 * var(--u)); background: #0f0824c0; }
+#bar .full { position: absolute; inset: 0; overflow: hidden; border-radius: calc(9 * var(--u)); }
+#bar .full i { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: #ffc229; transform: translateX(-97%); transition: transform .35s linear; }
+#bar .full b { position: absolute; top: 0; bottom: 0; left: calc(-56 * var(--u)); right: 0; background: repeating-linear-gradient(115deg, #fff6 0 calc(10 * var(--u)), transparent calc(10 * var(--u)) calc(28 * var(--u))); animation: stripes .9s linear infinite; }
+#run { position: absolute; inset: 0; transform: translateX(3%); transition: transform .35s linear; }
+#llama { position: absolute; left: calc(-52 * var(--u)); bottom: calc(18 * var(--u)); width: calc(110 * var(--u)); height: calc(110 * var(--u)); }
+#llama > * { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#llama .all { animation: hop .21s ease-out infinite alternate; }
+#llama .all > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#llama .leg { animation: leg .42s ease-in-out infinite; }
+#llama .shade { inset: auto 20% -4% 20%; width: 60%; height: 9%; border-radius: 50%; background: #0005; }
+#llama .puff { inset: auto auto 2% 4%; width: 16%; height: 16%; border-radius: 50%; background: #fff9; animation: puff .6s linear infinite; }
+#load #word { top: calc(608 * var(--u)); font-size: calc(18 * var(--u)); font-weight: 700; }
+#load .tip { top: calc(650 * var(--u)); font-size: calc(18 * var(--u)); opacity: 0; animation: tipshow 40s linear infinite; }
+#notice { display: none; top: calc(470 * var(--u)) !important; max-width: min(40em, 90vw); white-space: normal !important; padding: 14px 18px; border-radius: 14px; background: #140f28d9; line-height: 1.45; }
+@keyframes bands { to { transform: translateX(-27.6vw); } }
+@keyframes sway { from { transform: rotate(-3.4deg) translateY(-1%); } to { transform: rotate(-1deg) translateY(1.5%); } }
+@keyframes stripes { to { transform: translateX(calc(30.9 * var(--u))); } }
+@keyframes hop { to { transform: translateY(-9%) rotate(3deg); } }
+@keyframes leg { 0%, 100% { transform: rotate(34deg); } 50% { transform: rotate(-34deg); } }
+@keyframes puff { from { transform: scale(.4); opacity: .9; } to { transform: translate(-190%, -90%) scale(1.5); opacity: 0; } }
+@keyframes tipshow { 0% { opacity: 0; transform: translateX(26px); } 1%, 9% { opacity: .85; transform: none; } 10%, 100% { opacity: 0; } }
 #turn { display: none; z-index: 5; font-size: 20px; font-weight: 700; }
 #turn svg { width: 110px; height: 110px; }
 #turn button { font: inherit; font-size: 18px; padding: 14px 26px; border: 0; border-radius: 14px; background: #ffc229; color: #17122b; }
@@ -32,7 +59,7 @@ $GODOT_HEAD_INCLUDE
 <body>
 <canvas id="canvas">This browser cannot show the game.</canvas>
 <noscript>The game needs JavaScript.</noscript>
-<div id="status"><h1><span>CRAZY</span>LLAMA</h1><div id="bar"><i></i></div><div id="notice" role="alert"></div></div>
+<div id="load"><div id="bands"></div><h1><span>CRAZY</span>LLAMA</h1><div id="photo" hidden></div><h2></h2><p id="sub"></p><div id="bar"><div class="full"><i><b></b></i></div><div id="run"><div id="llama"></div></div></div><p id="word">Loading</p><div id="notice" role="alert"></div></div>
 <div id="turn"><svg viewBox="0 0 100 100" fill="none" stroke="#fff" stroke-width="5" aria-hidden="true"><g><rect x="30" y="12" width="40" height="76" rx="8"/><path d="M45 78h10" stroke-linecap="round"/></g></svg><div>Turn your phone sideways to play</div><button id="full" hidden>Full screen</button></div>
 <script src="$GODOT_URL"></script>
 <script>
@@ -49,11 +76,36 @@ const full = document.getElementById("full");
 full.hidden = !document.fullscreenEnabled;
 full.addEventListener("click", () => document.documentElement.requestFullscreen().catch(() => {}));
 
-const box = document.getElementById("status"), bar = document.querySelector("#bar i"), notice = document.getElementById("notice");
-const fail = e => { console.error(e); document.getElementById("bar").style.display = "none"; notice.style.display = "block"; notice.textContent = "The game could not start. " + (e && e.message || e); };
+const $ = s => document.querySelector(s), box = $("#load"), notice = $("#notice");
+// The llama of loading.gd: round strokes [x, y, x, y, width, colour], all outlines first. Every leg is a picture of its own.
+const draw = list => '<svg viewBox="-45 -95 100 100" stroke-linecap="round">' + [5, 0].map(o => list.map(p => `<path d="M${p[0]} ${p[1]}L${p[2]} ${p[3]}" stroke="${o ? "#211433" : p[5]}" stroke-width="${p[4] + o}"/>`).join("")).join("") + "</svg>";
+const W = "#fffaf2", K = "#e9c9a4", R = "#e8323c", I = "#211433";
+const leg = (x, late) => draw([[x, -24, x, -13, 7, W], [x, -13, x + 2, -2, 6, K]]).replace("<svg", `<svg class="leg" style="transform-origin:${x + 45}% 71%;animation-delay:-${late}s"`);
+const top_ = draw([[-26, -37, -33, -42, 9, W], [-15, -32, 13, -32, 27, W], [17, -36, 25, -64, 14, W], [21, -74, 18, -87, 5.5, W], [28, -74, 29, -88, 5.5, W], [25, -69, 29, -68, 18, W], [34, -65, 40, -64, 11, K]])
+	.replace("</svg>", [[14, -49, 28, -47, 6, R], [14, -48, 1, -52, 5, R], [-18, -41, -18, -41, 16, W], [-5, -44, -5, -44, 18, W], [8, -42, 8, -42, 16, W], [29, -71, 29, -71, 9.2, "#fff"], [30.6, -71, 30.6, -71, 5.2, I], [24, -78, 33, -75.5, 2.4, I], [41.5, -66, 41.5, -66, 2.6, I]].map(p => `<path d="M${p[0]} ${p[1]}L${p[2]} ${p[3]}" stroke="${p[5]}" stroke-width="${p[4]}"/>`).join("") + "</svg>");
+$("#llama").innerHTML = '<div class="shade"></div>' + [0, .2, .4].map(d => `<div class="puff" style="animation-delay:-${d}s"></div>`).join("") + '<div class="all">' + leg(-15, 0) + leg(-9, .15) + leg(11, .22) + leg(17, .07) + top_ + "</div>";
+// The game calls these, see loading.gd. `picture` is a data: address, `tips` a list of sentences.
+window.crazyLoad = {
+	show(title, sub, picture, tips) {
+		box.hidden = false; box.style.display = ""; box.style.opacity = 1; box.style.pointerEvents = "";
+		$("#load h1").hidden = true; $("#photo").hidden = false; $("#photo").style.backgroundImage = `url(${picture})`;
+		$("#load h2").textContent = title; $("#sub").textContent = sub;
+		for (const t of document.querySelectorAll(".tip")) t.remove();
+		const first = Math.floor(Math.random() * tips.length);
+		tips.forEach((t, i) => { const p = document.createElement("p"); p.className = "tip"; p.textContent = tips[(first + i) % tips.length]; p.style.animationDuration = tips.length * 4 + "s"; p.style.animationDelay = i * 4 + "s"; box.append(p); });
+		this.progress(0, "Loading");
+	},
+	progress(part, word) {
+		const p = Math.max(3, Math.min(100, part * 100));
+		$("#bar i").style.transform = `translateX(${p - 100}%)`; $("#run").style.transform = `translateX(${p}%)`;
+		$("#word").textContent = word;
+	},
+	leave() { box.style.opacity = 0; box.style.pointerEvents = "none"; setTimeout(() => { if (box.style.opacity === "0") box.style.display = "none"; }, 450); },
+};
+const fail = e => { console.error(e); $("#bar").style.display = $("#word").style.display = "none"; notice.style.display = "block"; notice.textContent = "The game could not start. " + (e && e.message || e); };
 const missing = Engine.getMissingFeatures({ threads: THREADS });
 if (missing.length) fail("This browser is missing: " + missing.join(", "));
-else new Engine(CONFIG).startGame({ onProgress: (now, all) => { if (now > 0 && all > 0) bar.style.width = Math.max(4, 100 * now / all) + "%"; } }).then(() => box.remove(), fail);
+else new Engine(CONFIG).startGame({ onProgress: (now, all) => { if (now > 0 && all > 0) crazyLoad.progress(now / all * 0.9, now < all ? `Loading  ${Math.round(now / all * 100)}%` : "Getting everything ready. The first visit takes the longest..."); } }).catch(fail);     // the game itself calls leave() when its menu is drawn
 </script>
 </body>
 </html>

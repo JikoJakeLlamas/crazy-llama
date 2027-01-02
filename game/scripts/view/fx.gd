@@ -54,10 +54,16 @@ func setup(count: int) -> void:
 func _process(dt: float) -> void:
 	t += dt
 
-## Draws one invisibly small part of every shape, so the graphics driver prepares them now and not at the first punch.
-func warm_up(at: Vector3) -> void:
-	for kind in pack.meshes: pack._emit(kind, at, Vector3.ZERO, 0.3, Vector3.ONE * 0.002, Color.WHITE)
-	for kind in KINDS: burst(kind, at, Color(0, 0, 0, 0), 0.01)
+## Draws one invisibly small part of some shapes, so the graphics driver prepares them now and not at the first punch.
+func warm_up(at: Vector3, kinds: Array) -> void:
+	for kind in kinds:
+		if KINDS.has(kind): burst(kind, at, Color(0, 0, 0, 0), 0.01)
+		else: pack._emit(kind, at, Vector3.ZERO, 0.3, Vector3.ONE * 0.002, Color.WHITE)
+
+## All shapes in groups of four, one group for a frame.
+func warm_up_steps() -> Array:
+	var all: Array = Array(pack.meshes.keys()) + KINDS.keys()
+	return range(0, all.size(), 4).map(func(i): return all.slice(i, i + 4))
 
 ## Plays an effect of the pack. `at` is on the floor, where the character stands.
 func play(effect: String, at: Vector3, dir := Vector3.ZERO, strength := 1.0) -> void:

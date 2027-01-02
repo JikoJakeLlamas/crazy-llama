@@ -117,7 +117,7 @@ func title() -> void:
 	llama.rotation.y = -0.25
 	add_child(llama)
 	_person(_look([0, 1, 5, 0, 0, 0, 0, 0]), Vector3(-0.1, 0, 1.7), -1, 0.2)
-	_person(Settings.data.avatar, Vector3(1.4, 0, 2.3), 3, -0.1)          # you, in front
+	_person(Settings.data.avatar, Vector3(1.4, 0, 2.3), 6, -0.1)          # you, in front
 	_person(_look([0, 3, 9, 3, 0, 0, 0, 0]), Vector3(2.9, 0, 1.9), -2, 1.2)
 	_person(_look([1, 2, 5, 0, 0, 0, 0, 0]), Vector3(0.1, 0, -0.9), 1, 0.4)
 	_person(_look([1, 0, 4, 1, 0, 0, 0, 0]), Vector3(3.9, 0, -0.4), 2, -0.9)
@@ -130,6 +130,7 @@ func character(chr: int) -> void:
 	_disc(Vector3.ZERO, 1.35, 0.3, Color(0.2, 0.26, 0.55), Color(1.0, 0.76, 0.16))
 	_disc(Vector3(0, -0.3, 0), 1.9, 0.3, Color(0.14, 0.18, 0.42), Color(0.35, 0.8, 1.0))
 	preview = _person(chr, Vector3.ZERO, 0)
+	preview.dances = false        # the face must stay in view while it is chosen
 	closeup(false)
 	_cam_pos = _want_pos
 	_cam_look = _want_look
@@ -180,7 +181,7 @@ func results(r: Dictionary) -> void:
 	_mesh(f)
 	var colour := func(i: int) -> Color: return Color(1, 0.95, 0.4) if i == r.me else Color.WHITE if r.ffa else Defs.TEAM_COLORS[r.info[i].team].lightened(0.68)
 	for k in win.size():
-		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), randi_range(1, 5), randf_range(-0.2, 0.2), r.info.size() <= 6)
+		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), [1, 2, 3, 4, 5, 6, 6, 6, 6].pick_random(), randf_range(-0.2, 0.2), r.info.size() <= 6)
 		_tag(w, r.info[win[k]].name, colour.call(win[k]), Vector3(0, 1.85 + (0.0 if w.stage == 4 else (k % 2) * 0.3), 0), 150)     # stage 4 jumps
 	var n := lose.size()
 	var per := 10
@@ -190,7 +191,8 @@ func results(r: Dictionary) -> void:
 		var in_row := mini(per, n - (k / per) * per)
 		var line := k / per
 		var x := (k % per - (in_row - 1) / 2.0) * gap + (0.0 if n < 20 else (line - 0.5) * gap / 2)     # two full rows stand in each other's gaps
-		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -randi_range(1, 5), randf_range(-0.5, 0.5), r.info.size() <= 6)
+		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -[1, 2, 3, 4, 5, 6, 6, 6].pick_random(), randf_range(-0.5, 0.5), r.info.size() <= 6)
+		p._stage_t = randf() * 2.5      # dancers keep step with each other, but everyone has their own tantrum
 		# The front row has its names on the floor, a row behind it above the heads.
 		if line == rows - 1: _tag(p, r.info[lose[k]].name, colour.call(lose[k]), Vector3(0, 0, 0.95), 118)
 		else: _tag(p, r.info[lose[k]].name, colour.call(lose[k]), Vector3(0, 1.62 + (k % 2) * 0.27, 0), 200)

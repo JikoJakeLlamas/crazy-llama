@@ -73,8 +73,12 @@ func match_(arena: int, secs: float, ffa: bool, touch: bool, to_results: bool) -
 	print("host: ", error_string(Net.host(7790 + arena, 19, 1, true)))
 	await wait(0.5)
 	await shot("lobby%d" % arena)
-	Net.request(Net.C2S.START)
-	await wait(0.3)
+	app._start_match()
+	await wait(0.35)
+	await shot("loading%d_a" % arena)
+	while app.loading:
+		await shot("loading%d_b" % arena)
+		await wait(0.05)
 	print("after start: screen ", app.screen, ", room playing ", Net.room.get("playing"))
 	var g := app.game
 	if not g: get_tree().quit(1); return

@@ -12,7 +12,7 @@ signal match_started(state: Dictionary)
 signal snapshot(shared: PackedByteArray, own: PackedByteArray)
 signal match_events(list: Array)
 
-enum C2S { HELLO, LIST, CREATE, JOIN, LEAVE, SET, START, CONFIG, SYNC }
+enum C2S { HELLO, LIST, CREATE, JOIN, LEAVE, SET, START, CONFIG, SYNC, LOADED }
 enum S2C { WELCOME, LIST, ROOM, LEFT, ERROR, MATCH, EVENTS, CLOSING }
 const PORT := 7777
 const LAN_PORT := 7778

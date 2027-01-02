@@ -11,6 +11,7 @@ var cfg := {"name": "", "public": true, "ffa": false, "elimination": false, "bot
 var lan := false
 var last_result := {}
 var toast: Label
+var loading: Loading      # between START and the countdown
 var _pending_code := ""
 var _list_box: VBoxContainer
 var _status: Label
@@ -46,9 +47,11 @@ func _ready() -> void:
 	Net.rooms_listed.connect(_on_rooms)
 	Net.room_updated.connect(_on_room)
 	Net.room_left.connect(func(why): if why != "": say(why); home() if lan else online())
-	Net.failed.connect(func(m): say(m))
+	Net.failed.connect(func(m): say(m); _stop_loading())
 	Net.match_started.connect(_on_match)
 	home()
+	await _drawn(3)
+	Loading.page_done()
 
 ## The game is as large as its window: everything grows and shrinks with it. The result is the size of the window in
 ## units, where a normal button is 48 high. Normally the height is 720 units. Two exceptions keep things readable: a very low
@@ -71,6 +74,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	if e.pressed and e.keycode == KEY_ESCAPE: back()
 
 func back() -> void:
+	if loading: return
 	match screen:
 		"home": if not Net.web: get_tree().quit()
 		"game": _ask_leave()
@@ -89,6 +93,7 @@ func say(m: String) -> void:
 # ---------------------------------------------------------------- plumbing
 
 func _screen(name_: String, backdrop: String) -> Control:
+	if not name_ in ["game", "lobby", "results"]: _stop_loading()
 	var same := screen == name_ and backdrop == "keep"
 	screen = name_
 	_list_box = null
@@ -463,7 +468,7 @@ func lobby() -> void:
 	var buttons := Ui.row([Ui.button("Customize", Ui.GLASS, characters, 20, 0, "person")], 12)
 	if host: buttons.add_child(Ui.button("Room settings", Ui.GLASS, func(): _config_screen("ROOM SETTINGS", "SAVE", func(): screen = "saving"; Net.request(Net.C2S.CONFIG, cfg)), 20, 0, "sliders"))
 	buttons.add_child(Ui.grow(_gap(0)))
-	if host: buttons.add_child(Ui.primary("START", func(): Net.request(Net.C2S.START), "play", 27, 330))
+	if host: buttons.add_child(Ui.primary("START", _start_match, "play", 27, 330))
 	else:
 		var set_ := func(): Net.request(Net.C2S.SET, {"ready": not mine.get("ready", false)})
 		buttons.add_child(Ui.button("Not ready", Ui.GLASS, set_, 22, 330) if mine.get("ready", false) else Ui.primary("READY", set_, "check", 27, 330))
@@ -636,7 +641,34 @@ func settings() -> void:
 
 # ---------------------------------------------------------------- match and results
 
+## The loading picture comes first, because on a browser or as the host this device also prepares the match of the server.
+func _start_match() -> void:
+	if loading: return
+	# The server will say no, and why.
+	if Net.room.members.any(func(m): return m.peer != Net.room.host and not m.ready): Net.request(Net.C2S.START); return
+	_show_loading(Net.room.cfg)
+	var mine := loading
+	await _drawn(3 if not Loading.on_page() else 8)      # the page needs a moment to put its picture up
+	if loading != mine: return
+	Net.request(Net.C2S.START)
+	await get_tree().create_timer(10.0).timeout
+	if loading == mine and not game: _stop_loading(); say("The server does not answer")
+
+func _show_loading(c: Dictionary) -> void:
+	if not loading:
+		loading = Loading.new()
+		add_child(loading)
+	loading.arena(c.arena, "  •  ".join([("Royal Rumble" if c.ffa else "%d v %d" % [c.size_a, c.size_b]), "One round" if c.best_of == 1 else "Best of %d" % c.best_of]))
+
+func _stop_loading() -> void:
+	if loading: loading.leave()
+	loading = null
+
+func _drawn(frames: int) -> void:
+	for i in frames: await get_tree().process_frame
+
 func _on_match(d: Dictionary) -> void:
+	_show_loading(Net.room.cfg)
 	if game:
 		game.queue_free()
 		game = null
@@ -644,7 +676,9 @@ func _on_match(d: Dictionary) -> void:
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	game = GameView.new()
 	add_child(game)
-	game.start(d)
+	game.begin(d)
+	game.visible = false
+	_prepare(game, d)
 	game.finished.connect(func(res):
 		last_result = res
 		results())
@@ -652,6 +686,42 @@ func _on_match(d: Dictionary) -> void:
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	r.add_child(b)
+
+## Does the work before a match between the frames, so that the loading picture keeps moving.
+func _prepare(g: GameView, d: Dictionary) -> void:
+	# The match can end or start again in any of these frames. Then this one is none of our business any more.
+	var over := func() -> bool: return not is_instance_valid(g) or game != g
+	await _drawn(2)
+	if over.call(): return
+	var steps := g.load_steps(d)
+	var slice := 150 if Loading.on_page() else 12      # milliseconds between two frames; the page moves by itself
+	var until := Time.get_ticks_msec() + slice
+	for i in steps.size():
+		steps[i].call()
+		loading.progress = 0.75 * (i + 1) / steps.size()
+		if Time.get_ticks_msec() < until: continue
+		await _drawn(1)
+		if over.call(): return
+		until = Time.get_ticks_msec() + slice
+	g.visible = true
+	steps = g.draw_steps()
+	for i in steps.size():
+		steps[i].call()
+		loading.progress = 0.75 + 0.25 * (i + 1) / steps.size()
+		await _drawn(1)
+		if over.call(): return
+	while loading.age < Loading.LEAST or loading.shown < 0.99:
+		await _drawn(1)
+		if over.call(): return
+	g.go()
+	Net.request(Net.C2S.LOADED)
+	var asked := Time.get_ticks_msec()
+	while g.snaps.is_empty():
+		await _drawn(1)
+		if over.call(): return
+		loading.waiting = Time.get_ticks_msec() - asked > 600
+	await _drawn(2)
+	if not over.call(): _stop_loading()
 
 func _ask_leave() -> void:
 	if root.has_node("ask"): root.get_node("ask").queue_free(); return
@@ -718,7 +788,7 @@ func _fill_results_buttons() -> void:
 	for m in room.members:
 		if m.peer == room.me: mine = m
 		elif m.peer != room.host and not m.ready: waiting += 1
-	if room.host == room.me: bar.add_child(Ui.primary("REMATCH" if waiting == 0 else "REMATCH (%d not ready)" % waiting, func(): Net.request(Net.C2S.START), "again", 23 if waiting == 0 else 18))
+	if room.host == room.me: bar.add_child(Ui.primary("REMATCH" if waiting == 0 else "REMATCH (%d not ready)" % waiting, _start_match, "again", 23 if waiting == 0 else 18))
 	elif mine.get("ready", false): bar.add_child(Ui.button("Waiting for the host", Ui.PANEL, func(): pass, 19))
 	else: bar.add_child(Ui.primary("REMATCH", func(): Net.request(Net.C2S.SET, {"ready": true}), "again", 23))
 	bar.add_child(Ui.button("Return to lobby", Ui.PANEL, lobby, 19, 0, "people"))

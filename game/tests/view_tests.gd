@@ -51,6 +51,7 @@ func _ready() -> void:
 	_run_button(g)
 	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
+	_loading(sim, d)
 	_on_the_floor(g)
 	_surfaces()
 	_disarm(g)
@@ -60,6 +61,7 @@ func _ready() -> void:
 	_heads()
 	ok(Settings.emitters() >= 15 and g.fx.pool.size() == Settings.emitters(), "particle pool")
 	_results()
+	_clips()
 	_face()
 	_moves(g)
 	_countdown(g)
@@ -467,6 +469,50 @@ func _moves(g: GameView) -> void:
 			ok(off < 0.15 and r.skel.position.length() < 0.1 and r._tilt == Vector3.ZERO, "attack %d look %d ends at rest, off by %.2f" % [kind, m, off])
 			r.free()
 
+## The motions from Meshy: nothing sinks into the floor, loops do not jump, and a punch never waits for one of them.
+func _clips() -> void:
+	var low := func(r: Rig) -> float:
+		var y := r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HIPS).origin
+		var least := y.y - 0.1
+		for b in [Rig.B.SHIN_L, Rig.B.SHIN_R]: least = minf(least, (r.skel.transform * r.skel.get_bone_global_pose(b) * Vector3(0, -0.36, 0)).y)
+		return minf(least, (r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HEAD)).origin.y - 0.1)
+	for g in 2:
+		for what: Array in [["dance", 6, 0, 0.0], ["tantrum", -6, 0, 0.0], ["KO", 0, SimPlayer.St.DEAD, 0.0], ["sprint", 0, 0, 8.4], ["walk", 0, 0, 4.8]]:
+			var r := Rig.new()
+			add_child(r)
+			r.set_character(Avatar.with(0, Avatar.GENDER, g))
+			r.stage = what[1]; r.speed = what[3]; r._idle_at = 1e9
+			r.state = what[2]
+			var least := 9.0
+			var jump := 0.0
+			var last: Array[Quaternion] = []
+			for i in 620:
+				if what[0] == "walk": r._gait = 1
+				r.animate(1.0 / 60)
+				least = minf(least, low.call(r))
+				for b in Clip.BONES.size():
+					var q := r.skel.get_bone_pose_rotation(Clip.BONES[b])
+					if i > 20: jump = maxf(jump, q.angle_to(last[b])); last[b] = q
+					elif last.size() <= b: last.append(q)
+					else: last[b] = q
+			ok(r.clip != "", "%s uses a clip" % what[0])
+			ok(least > -0.12 and least < 0.3, "%s, body %d: lowest point at %.2f m" % [what[0], g, least])
+			ok(jump < 0.75, "%s, body %d: turns %.2f at most from picture to picture" % [what[0], g, jump])
+			if what[0] == "KO": ok((r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HEAD)).origin.y < 0.45, "lies on the floor after a KO")
+			if what[0] == "sprint":
+				r.state = SimPlayer.St.ATTACK
+				r.attack(1, 0)
+				for i in 6: r.animate(1.0 / 60)
+				ok(r.clip == "" and r._clip_k == 0.0, "a punch out of a sprint is not held back")
+				r.state = SimPlayer.St.NORMAL; r.speed = 0.0
+				for i in 60: r.animate(1.0 / 60)
+				r.hurt()
+				for i in 8: r.animate(1.0 / 60)
+				ok(r.clip == "Face_Punch_Reaction", "staggers from a hit")
+				for i in 60: r.animate(1.0 / 60)
+				ok(r.clip == "" and r.skel.position.length() < 0.1, "and stands again")
+			r.free()
+
 func _face() -> void:
 	var r := Rig.new()
 	r.set_character(Avatar.random())
@@ -614,6 +660,54 @@ func _stick(p: TouchPad) -> void:
 		for i in 40: p._unhandled_input(m)
 		ok(Settings.data.zoom == (GameView.ZOOM_MIN if k == MOUSE_BUTTON_WHEEL_UP else GameView.ZOOM_MAX), "the wheel stops at the limit, %.2f" % Settings.data.zoom)
 	Settings.data.zoom = 1.0
+
+## Between START and the countdown: nothing gets lost, nobody starts before the others, the picture goes away again.
+func _loading(sim: MatchSim, d: Dictionary) -> void:
+	var g := GameView.new()
+	add_child(g)
+	g.begin(d)
+	g._on_snapshot(sim.shared_snapshot(), sim.own_snapshot(0))
+	g._on_events([[Ev_.SPAWN, 777, 3, Vector3(30, 0, 25)]])
+	ok(g.snaps.is_empty() and not g.pickups.has(777), "nothing is shown before everything is loaded")
+	var steps := g.load_steps(d)
+	ok(steps.size() > 50, "loading comes in %d pieces" % steps.size())
+	for s in steps: s.call()
+	var draws := g.draw_steps()
+	ok(draws.size() > 8, "%d pictures to warm up" % draws.size())
+	for s in draws: s.call()
+	ok(g.view.visible and not g.rigs[0].visible, "the arena is back after it")
+	g.go()
+	ok(g.snaps.size() == 1 and g.pickups.has(777), "what happened meanwhile is there")
+	g.queue_free()
+	var server := RoomServer.new()
+	var room := RoomServer.Room.new()
+	room.sim = MatchSim.new({"arena": 0, "seed": 1}, [{"name": "A", "chr": 1, "team": 0, "peer": 7}, {"name": "B", "chr": 2, "team": 1, "peer": 8}])
+	for i in 2:
+		var m := RoomServer.Member.new()
+		m.peer = 7 + i; m.slot = i
+		room.members.append(m)
+	room.wait_until = server.now() + 20.0
+	room.members[0].loaded = true
+	var before := room.sim.tick
+	server._tick(room)
+	ok(room.sim.tick == before, "the match waits for the slower one")
+	room.members[1].connected = false
+	server._tick(room)
+	ok(room.sim.tick == before + 1, "but not for somebody who is gone")
+	room.members[1].connected = true
+	room.wait_until = server.now() - 0.1
+	server._tick(room)
+	ok(room.sim.tick == before + 2, "and not for ever")
+	server.free()
+	var l := Loading.new()
+	add_child(l)
+	l.arena(2, "5 v 5")
+	l.progress = 1.0
+	for i in 80: l._process(0.05)
+	ok(l.shown == 1.0 and l._title == "LAVA ISLAND", "the bar arrives at its end")
+	l.leave()
+	for i in 12: l._process(0.05)
+	ok(l.is_queued_for_deletion(), "the picture goes away")
 
 ## Starts and stops at once, as in Llama Town.
 func _walk(a: Arena) -> void:

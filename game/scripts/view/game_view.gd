@@ -55,15 +55,25 @@ var _over := false
 var _sweat := 0.0
 var _dust := {}
 var _smoke := 0.0
-var _warm := false
 var _beep := -1
 var bot_input: Callable           # tests can drive the local player
 const CAM_DIR := Vector3(0.4055, 0.8192, 0.4055)   # 55 degrees down, looking north-west
 
 static var _mark_shader: Shader
 
+var loaded := false
+var _early := []                  # events that arrived while the match was still being prepared
+var _early_snap := []
+var _held: Array[Resource] = []   # keeps what was loaded ahead until it is used
+
+## Everything at once. App does the same in small pieces, see load_steps.
 func start(d: Dictionary) -> void:
-	arena = Arena.get_arena(d.arena)
+	begin(d)
+	for s in load_steps(d): s.call()
+	go()
+
+## From here on nothing the server says is lost.
+func begin(d: Dictionary) -> void:
 	me = d.slot
 	info = d.players
 	ffa = d.ffa
@@ -74,30 +84,62 @@ func start(d: Dictionary) -> void:
 	phase_t = d.phase_t
 	scores = d.scores
 	wins = d.wins
-	pred = Predictor.new(arena)
-	pred.me.slot = me
-	_lights()
-	view = ArenaView.new()
-	add_child(view)
-	view.setup(arena)
-	view.hazard_fired.connect(_hazard_fired)
-	fx = Fx.new()
-	add_child(fx)
-	fx.setup(Settings.emitters())
+	Net.snapshot.connect(_on_snapshot)
+	Net.match_events.connect(_on_events)
+
+## The work before a match, cut into pieces that take a few hundredths of a second each.
+func load_steps(d: Dictionary) -> Array[Callable]:
+	var s: Array[Callable] = []
+	s.append(func():
+		arena = Arena.get_arena(d.arena)
+		pred = Predictor.new(arena)
+		pred.me.slot = me
+		_lights()
+		_camera_ready())
+	for f in ["surfaces.png", "lava_cells.png"]: s.append(_hold.bind("res://arenas/" + f))
+	for f in ResourceLoader.list_directory("res://arenas"):
+		if f.begins_with("a%d_" % d.arena): s.append(_hold.bind("res://arenas/" + f))
+	s.append(func():
+		view = ArenaView.new()
+		add_child(view)
+		view.setup(arena)
+		view.hazard_fired.connect(_hazard_fired))
+	s.append(func():
+		fx = Fx.new()
+		add_child(fx)
+		fx.setup(Settings.emitters()))
+	shown.resize(info.size())
+	for i in info.size(): s.append(_add_rig.bind(i))
+	for t in range(1, 26): s.append(func(): ItemModels.mesh(t))
+	s.append(func(): ItemModels.flying(2); ItemModels.puddle())
+	for p in d.pickups: s.append(_add_pickup.bind(p[0], p[1], p[2]))
+	s.append(func(): HealthBar.texture())
+	for down in [false, true]: s.append(func(): KoBadge.texture(down))
+	s.append(_add_screen)
+	return s
+
+func _hold(path: String) -> void:
+	_held.append(load(path))
+
+func _camera_ready() -> void:
 	cam.fov = 40.0
 	cam.near = 1.0
 	cam.far = 90.0
 	add_child(cam)
 	cam.make_current()
-	shown.resize(info.size())
-	for i in info.size():
-		var r := Rig.new()
-		r.set_character(info[i].chr)
-		r.visible = false
-		add_child(r)
-		rigs.append(r)
-		marks.append(_mark(i))
-	for p in d.pickups: _add_pickup(p[0], p[1], p[2])
+	cam.position = Vector3(30, 0, 30) + CAM_DIR * 25.0
+	cam.look_at_from_position(cam.position, cam.position - CAM_DIR)
+
+func _add_rig(i: int) -> void:
+	var r := Rig.new()
+	r.set_character(info[i].chr)
+	r.visible = false
+	add_child(r)
+	rigs.append(r)
+	marks.append(_mark(i))
+	marks[i].visible = false
+
+func _add_screen() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Hud.new()
@@ -106,9 +148,58 @@ func start(d: Dictionary) -> void:
 	pad = TouchPad.new()
 	pad.game = self
 	layer.add_child(pad)
-	Net.snapshot.connect(_on_snapshot)
-	Net.match_events.connect(_on_events)
+
+## The graphics card prepares a material when it is first drawn, which can take a while. Each of these shows one that was not
+## seen before, tiny and in front of the camera, and wants a frame of its own.
+func draw_steps() -> Array[Callable]:
+	var s: Array[Callable] = []
+	var spot := Node3D.new()
+	add_child(spot)
+	spot.global_position = cam.global_position - CAM_DIR * 9.0
+	view.visible = false
+	var seen := {}
+	for n: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		if n.skin or not n.mesh: continue
+		var m: Material = n.material_override if n.material_override else n.mesh.surface_get_material(0)
+		if not m or seen.has(_look(m)): continue
+		seen[_look(m)] = true
+		s.append(_try.bind(spot, n.mesh, m))
+	s.append(func():
+		rigs[0].position = spot.position
+		rigs[0].visible = true)
+	s.append(func(): _tint(rigs[0], Color(1, 1, 1, 0.5)))
+	s.append(func(): _tint(rigs[0], Color(0, 0, 0, 0)); rigs[0].visible = false)
+	for kinds: Array in fx.warm_up_steps(): s.append(fx.warm_up.bind(spot.position, kinds))
+	# Then all of it, as it will be.
+	s.append(func():
+		spot.queue_free()
+		view.visible = true)
+	return s
+
+func _try(spot: Node3D, mesh: Mesh, m: Material) -> void:
+	for c in spot.get_children(): c.queue_free()
+	var t := MeshInstance3D.new()
+	t.mesh = mesh
+	t.material_override = m
+	t.scale = Vector3.ONE * 0.05 / maxf(0.1, mesh.get_aabb().get_longest_axis_size())
+	t.position = -mesh.get_aabb().get_center() * t.scale
+	spot.add_child(t)
+
+## Materials with the same answer share their program on the graphics card.
+func _look(m: Material) -> Variant:
+	if m is ShaderMaterial: return m.shader
+	if m is StandardMaterial3D: return [m.transparency, m.shading_mode, m.diffuse_mode, m.specular_mode, m.cull_mode, m.albedo_texture != null, m.vertex_color_use_as_albedo, m.disable_receive_shadows, m.emission_enabled, m.texture_repeat, m.texture_filter]
+	return m
+
+## Everything is ready: what has happened meanwhile, and then live.
+func go() -> void:
+	loaded = true
+	_held.clear()
 	Sfx.music("music_battle")
+	if not _early_snap.is_empty(): _on_snapshot(_early_snap[0], _early_snap[1])
+	_on_events(_early)
+	_early = []
+	_early_snap = []
 
 func _lights() -> void:
 	var q: int = Settings.data.quality
@@ -161,6 +252,7 @@ void fragment() { float r = length(UV - 0.5) * 2.0;
 # ---------------------------------------------------------------- network in
 
 func _on_snapshot(b: PackedByteArray, own: PackedByteArray) -> void:
+	if not loaded: _early_snap = [b, own]; return
 	if b.size() < 9: return
 	var s := Snap.new()
 	s.tick = b.decode_u32(0)
@@ -285,9 +377,6 @@ func _process(dt: float) -> void:
 	view.animate(clock if me < 0 else clock)
 	_camera(dt)
 	_beeps()
-	if not _warm:
-		_warm = true
-		fx.warm_up(_cam_at + Vector3.UP * 2.0)
 
 func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt: float) -> void:
 	var r := rigs[i]
@@ -466,6 +555,7 @@ func _near(at: Vector3) -> bool:
 	return Vector2(at.x - _cam_at.x, at.z - _cam_at.z).length() < 19.0
 
 func _on_events(list: Array) -> void:
+	if not loaded: _early.append_array(list); return
 	for e in list: _event(e)
 
 func _event(e: Array) -> void:

@@ -44,7 +44,8 @@ func _ready() -> void:
 		slot = d.slot
 		pred = Predictor.new(Arena.get_arena(d.arena))
 		pred.me.slot = slot
-		started_at = t)
+		started_at = t
+		get_tree().create_timer(0.5).timeout.connect(func(): Net.request(Net.C2S.LOADED)))
 	Net.match_events.connect(func(l): evs += l.size(); bytes += var_to_bytes(l).size())
 	Net.snapshot.connect(_snap)
 	Net.join("127.0.0.1", port)

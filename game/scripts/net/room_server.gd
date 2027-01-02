@@ -3,6 +3,7 @@ extends Node
 ## Rooms, seats and matches. All client data is checked here before it is used.
 
 const SEAT_SECONDS := 60.0
+const LOAD_SECONDS := 20.0      # this long everybody waits for the slowest device, somebody alone three times as long
 const S := preload("res://scripts/net/net.gd").S2C
 const C := preload("res://scripts/net/net.gd").C2S
 
@@ -16,6 +17,7 @@ class Member:
 	var slot := -1
 	var connected := true
 	var lost_at := 0.0
+	var loaded := false
 
 class Room:
 	var code := ""
@@ -23,6 +25,7 @@ class Room:
 	var members: Array[Member] = []
 	var sim: MatchSim
 	var empty_since := 0.0
+	var wait_until := 0.0      # the match stands still until everybody has loaded it, 0 = it runs
 
 var rooms := {}          # code -> Room
 var peers := {}          # peer -> {name, token, room, ops, inputs, window}
@@ -73,6 +76,8 @@ func receive(peer: int, op: int, data: Variant) -> void:
 				_broadcast_room(room)
 		C.START:
 			if room and _is_host(room, peer): _start(room, peer)
+		C.LOADED:
+			if room and room.sim: _member(room, peer).loaded = true
 		C.SYNC:
 			if room and room.sim: Net.tell(peer, S.MATCH, _match_state(room, _member(room, peer)))
 
@@ -294,6 +299,8 @@ func _start(r: Room, peer: int) -> void:
 	c.seed = randi()
 	r.sim = MatchSim.new(c, roster)
 	r.sim.events.clear()
+	r.wait_until = now() + LOAD_SECONDS * (1.0 if r.members.size() > 1 else 3.0)
+	for m in r.members: m.loaded = false
 	for m in r.members:
 		m.ready = false
 		Net.tell(m.peer, S.MATCH, _match_state(r, m))
@@ -315,6 +322,9 @@ func _physics_process(_dt: float) -> void:
 
 func _tick(r: Room) -> void:
 	var sim := r.sim
+	if r.wait_until > 0.0:
+		if now() < r.wait_until and r.members.any(func(m): return m.connected and not m.loaded): return
+		r.wait_until = 0.0
 	sim.step()
 	if not sim.events.is_empty():
 		for m in r.members:
