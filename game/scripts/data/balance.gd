@@ -94,6 +94,8 @@ extends Resource
 @export var dropped_life := 15.0
 @export_group("Hazards")
 @export var hazard_medium := 10
+@export var hazard_big := 25              ## Boulder, press, swinging log, falling ice. Thrown rocks, tires and the like have the same number in data/items.
+@export var cold_water := 10              ## For every fall into the hole in the ice.
 @export var hazard_cooldown := 1.0
 @export var sand_pull_edge := 0.4        ## Metres a second the quicksand drags towards its middle. Walking in it does 2.4.
 @export var sand_pull_middle := 1.1

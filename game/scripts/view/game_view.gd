@@ -880,6 +880,7 @@ func _hit(e: Array) -> void:
 		50:      # lava
 			_show("lava_splash", shown[vic])
 			_singed[vic] = clock + 2.4
+		51: pass      # icy water: _bathes draws the splash
 		101: _show("hammer_hit", shown[vic], from, 1.6)
 		_: fx.burst("star", at, Color(0, 0, 0, 0), 1.1)
 	var involved := _mine(by, vic)

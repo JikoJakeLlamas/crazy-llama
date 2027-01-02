@@ -216,7 +216,7 @@ func _rail(points: PackedVector2Array, y0: float) -> void:
 func _hazard(kind: int, x: float, z: float, w: float, d: float, period: float, offset: float, dmg: int, knock: float, part := "") -> Hazard:
 	var h := Hazard.new()
 	h.kind = kind; h.x = x; h.z = z; h.w = w; h.d = d; h.period = period; h.offset = offset
-	h.dmg = mini(dmg, 15); h.knock = knock; h.part = part
+	h.dmg = dmg; h.knock = knock; h.part = part
 	hazards.append(h)
 	return h
 
@@ -261,7 +261,7 @@ func _factory() -> void:
 	for k in 2:
 		var x := 25.0 + k * 10.0
 		_put(_solid(x, 30, 3.5, 3.25, 0.25))
-		var press := _hazard(Hazard.Kind.HAMMER, x, 30, 2.5, 2.8, 5.0, k * 2.5, 15, 9.0, "crusher")
+		var press := _hazard(Hazard.Kind.HAMMER, x, 30, 2.5, 2.8, 5.0, k * 2.5, Defs.bal.hazard_big, 9.0, "crusher")
 		press.lift = 4.15
 		for z in [26.5, 33.5]: _box(x, z, 0.5, 0.5, 0, 7)
 	var vents := [8,23, 53,37, 37,10, 23,50]
@@ -303,7 +303,7 @@ func _playground() -> void:
 
 ## A log on two ropes. Its bar runs along z, so it swings along x.
 func _swing(x: float, z: float, thick: float, high: float, rope: float, angle: float, period: float, part: String) -> void:
-	var h := _hazard(Hazard.Kind.PENDULUM, x, z, thick, 3.0, period, 0.0, 10, 9.0, part)
+	var h := _hazard(Hazard.Kind.PENDULUM, x, z, thick, 3.0, period, 0.0, Defs.bal.hazard_big, 9.0, part)
 	h.lift = high
 	h.rope = rope
 	h.swing = angle
@@ -340,7 +340,7 @@ func _frozen() -> void:
 		var z := 39.0 - 21.0 * k
 		for s in [-3.5, 3.5]: _box(x + s, z, 0.62, 0.62, 0, 5.4)
 		_box(x, z, 3.5, 0.53, 4.72, 5.9)
-		for j in 4: _hazard(Hazard.Kind.FALLING, x - 2.4 + j * 1.6, z, 0.5, 0.45, 5.0, k * 2.5 + j * 0.25, 10, 7.0, "spike").lift = 3.3
+		for j in 4: _hazard(Hazard.Kind.FALLING, x - 2.4 + j * 1.6, z, 0.5, 0.45, 5.0, k * 2.5 + j * 0.25, Defs.bal.hazard_big, 7.0, "spike").lift = 3.3
 	for p in _points([5,37, 56,26, 38,4, 15,4, 51,54]): _put(_solid(p.x, p.y, 1.4, 0, 3.0))
 	_put(_solid(1, 22, 4.0, 0, 7.2))       # a glacier that reaches in
 
@@ -362,7 +362,7 @@ func _jungle() -> void:
 	_climb(Vector2(53.76, 28.17), Vector2(50.76, 21.17), 2.2, 3.6, 0.35)
 	_put(_shape(_oval(pit.x, pit.y, pit.z, pit.w), 0.02, Surf.QUICKSAND))
 	_climb(Vector2(37, 19), Vector2(37, 5), 2.75, 3.8, 0.35)
-	var ball := _hazard(Hazard.Kind.ROLLER, 37, 5, 1.55, 1.55, 6.0, 0.0, 15, 10.0, "boulder")
+	var ball := _hazard(Hazard.Kind.ROLLER, 37, 5, 1.55, 1.55, 6.0, 0.0, Defs.bal.hazard_big, 10.0, "boulder")
 	ball.x2 = 37.0
 	ball.z2 = 20.5
 	ball.lift = 3.8

@@ -184,7 +184,8 @@ Options after `--`: `--server --port 7777 --web-port 7780 --rooms 10 --peers 200
 - A tie after overtime is a draw. A best-of series that ends level is a draw.
 - Elimination: if time runs out with several left, overtime is played, then it is a draw.
 - A knockout by a hazard (hammer, lava, quicksand, icy water and so on) is a point for the enemy who hit the victim in the last 4 seconds. Without one the other team gets the point, in a Royal Rumble everybody else. One's own bomb gives no point.
-- The hole in the ice of Frozen Kingdom: whoever falls or is thrown in cannot be touched, has 1.5 seconds to swim to the edge and freezes otherwise. That is enough for 4.3 metres; the hole is 13.6 wide, so there is no way back from its middle. All numbers are in `balance.gd` (`swim_*`).
+- The hole in the ice of Frozen Kingdom: whoever falls or is thrown in cannot be touched, loses 10 health at once, has 1.5 seconds to swim to the edge and freezes otherwise. That is enough for 4.3 metres; the hole is 13.6 wide, so there is no way back from its middle. All numbers are in `balance.gd` (`swim_*`, `cold_water`).
+- Big things take 25 health: a thrown rock, tire, crate, barrel, bowling ball or giant ball (`damage` in `game/data/items`), and the boulder, press, swinging log and falling ice of the arenas (`hazard_big` in `balance.gd`).
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
 - Carrying somebody lasts 4.5 seconds. Wriggling shortens that, but never below 3 seconds, and light hits on the carrier do not end it earlier either. Whatever takes the carrier off their feet does (`hold_player_min`, `hold_player_max` in `balance.gd`).

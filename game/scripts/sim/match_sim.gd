@@ -644,6 +644,7 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 func _knock_out(v: SimPlayer, trap := false) -> void:
 	v.hp = 0
 	if v.held_by >= 0: _release(players[v.held_by])
+	if v.state in [St.SINK, St.SWIM]: v.item = 0      # the sand and the water keep it
 	if v.item > 0: _drop_item(v)
 	v.state = St.DEAD
 	v.vel = Vector3.ZERO
@@ -701,15 +702,11 @@ func _spawn_position(p: SimPlayer) -> Vector3:
 func _hazards(p: SimPlayer) -> void:
 	if p.state == St.DEAD: return
 	if p.state == St.SINK:
-		if p.state_t <= 0.0:
-			p.item = 0          # the sand keeps it
-			_knock_out(p, true)
+		if p.state_t <= 0.0: _knock_out(p, true)
 		return
 	if p.state == St.SWIM:
 		if p.state_t == bal.swim_time: _fall_in(p)
-		elif p.state_t <= 0.0 and p.protect <= 0.0 and p.invincible_t <= 0.0:
-			p.item = 0
-			_knock_out(p, true)
+		elif p.state_t <= 0.0 and p.protect <= 0.0 and p.invincible_t <= 0.0: _knock_out(p, true)
 		return
 	var s := arena.surface_at(p.pos) if p.on_floor else 0
 	if s == Arena.Surf.QUICKSAND:
@@ -720,7 +717,7 @@ func _hazards(p: SimPlayer) -> void:
 		for m in arena.movers:
 			if m.has(p.pos.x, p.pos.z, time) and m.top(time) > -0.3: return
 		p.hazard_cd = bal.hazard_cooldown
-		_hurt(p, -1, mini(bal.hazard_medium, 15), Vector3.ZERO, E.NONE, 0.0, 50)
+		_hurt(p, -1, bal.hazard_medium, Vector3.ZERO, E.NONE, 0.0, 50)
 		if p.state != St.DEAD: p.vel.y = 6.0; p.on_floor = false
 		return
 	var near := arena.danger[Arena.cell(p.pos.x, p.pos.z)]
@@ -732,14 +729,15 @@ func _hazards(p: SimPlayer) -> void:
 			var away := (p.pos - c) * Vector3(1, 0, 1)
 			away = away.normalized() if away.length() > 0.05 else p.forward()
 			var hard := h.kind != Hazard.Kind.STEAM
-			_hurt(p, -1, mini(h.dmg, 15), away * h.knock, E.LAUNCH if hard else E.NONE, 0.2, 52 + h.kind)
+			_hurt(p, -1, h.dmg, away * h.knock, E.LAUNCH if hard else E.NONE, 0.2, 52 + h.kind)
 			return
 
-## Into the icy water. Whoever was carried has to swim as well.
+## Into the icy water, which hurts at once. Whoever was carried has to swim as well.
 func _fall_in(p: SimPlayer) -> void:
 	if p.holding >= 0: _release(p)
 	p.atk_done = true
 	if time - p.last_hit_t <= bal.ko_credit_window: p.last_hit_t = time
+	_hurt(p, -1, bal.cold_water, Vector3.ZERO, E.NONE, 0.0, 51)
 
 ## In the middle of the quicksand there is no way back. Whoever was carried jumps off in time.
 func _swallow(p: SimPlayer) -> void:

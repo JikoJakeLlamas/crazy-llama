@@ -79,7 +79,8 @@ func test_arena() -> void:
 		for p in a.item_spots:
 			ok(not a.is_danger(p) and not a.solid(p + Vector3.UP * 0.5), a.title + ": item spot safe %s" % p)
 		for h in a.hazards:
-			ok(h.dmg <= 15, "hazard damage cap")
+			ok(h.dmg == (5 if h.kind in [Hazard.Kind.STEAM, Hazard.Kind.SPIN] else 25), "big things hurt 25")
+			_struck(i, h)
 			if h.kind != Hazard.Kind.ROLLER:
 				var warned := false
 				for k in 400:
@@ -275,6 +276,18 @@ func _sand() -> void:
 	ok(sunk <= 4, "bots do not walk into the sand: %d swallowed in 100 s, %d of them put there" % [sunk, out])
 	print("  quicksand: twelve bots, %d swallowed in 100 s, %.0f s in the sand" % [sunk, inside * DT])
 
+## Stands where the hazard strikes, at most one round of it, and sees what that costs.
+func _struck(arena: int, h: Hazard) -> void:
+	var s := duel({"arena": arena})
+	var p := s.players[0]
+	for i in ceili(h.period * 30) + 30:
+		var c := h.at(s.time)
+		if h.touches(Vector3(c.x, s.arena.floor_at(c.x, c.z, 1.0, s.time), c.z), s.time) or h.kind in [Hazard.Kind.SPIN, Hazard.Kind.STEAM]:
+			put(s, 0, Vector3(c.x + (2.5 if h.kind == Hazard.Kind.SPIN else 0.0), s.arena.floor_at(c.x + (2.5 if h.kind == Hazard.Kind.SPIN else 0.0), c.z, 1.0, s.time), c.z))
+		s.step()
+		if p.hp < 100: break
+	ok(p.hp == 100 - h.dmg, "arena %d, hazard %d at %.0f, %.0f: %d health left" % [arena, h.kind, h.x, h.z, p.hp])
+
 ## The hole in the ice: out again within 1.5 seconds, or frozen. The client expects the same as the server.
 func _lake() -> void:
 	var b := Defs.bal
@@ -289,9 +302,9 @@ func _lake() -> void:
 	var p := s.players[0]
 	put(s, 0, mid)
 	s.step()
-	ok(p.state == St.SWIM and p.hp == 100, "swims")
+	ok(p.state == St.SWIM and p.hp == 90, "swims, and the cold took 10")
 	run(s, 1.4)
-	ok(p.state == St.SWIM, "still swims after 1.4 s")
+	ok(p.state == St.SWIM and p.hp == 90, "still swims after 1.4 s, the cold hurts once")
 	run(s, 0.2)
 	ok(p.state == St.DEAD and p.deaths == 1 and s.scores[1] == 1 and s.scores[0] == 0, "frozen after 1.5 s, a point for the others")
 	run(s, b.respawn_time + 0.2)
@@ -332,7 +345,7 @@ func _lake() -> void:
 	s.players[0].pos = Vector3(40, 0, 44)
 	var n := 0
 	while s.players[1].state != St.SWIM and n < 60: s.step(); n += 1
-	ok(s.players[1].state == St.SWIM and s.players[1].hp == 100, "a throw reaches the water, which is soft")
+	ok(s.players[1].state == St.SWIM and s.players[1].hp == 90, "a throw reaches the water, which is soft but cold")
 	var at := s.players[1].pos
 	ok(not s._hurt(s.players[1], 0, 0, Vector3(9, 0, 0), ItemDef.Effect.STUN, 1.0, 1) or s.players[1].state == St.SWIM, "nobody hits swimmers")
 	s.players[0].pos = at + Vector3(0.9, 0, 0); s.players[0].yaw = -PI / 2; s.players[0].cd.grab = 0.0
@@ -341,6 +354,15 @@ func _lake() -> void:
 	s.players[0].pos = Vector3(40, 0, 44)
 	run(s, 1.6)
 	ok(s.players[1].state == St.DEAD and s.players[0].kos == 1 and s.scores[0] == 1, "the thrower gets the point")
+	# with 10 health left the cold alone is enough, the water keeps the weapon, and the one who threw them in gets the point
+	for pushed in [false, true]:
+		s = duel({"arena": 3})
+		p = s.players[0]
+		put(s, 0, mid)
+		p.hp = 10; p.item = 6
+		if pushed: p.last_hitter = 1; p.last_hit_t = s.time
+		s.step()
+		ok(p.state == St.DEAD and s.scores[1] == 1 and s.players[1].kos == int(pushed) and s.pickups.values().all(func(k): return k.pos.distance_to(mid) > 2.0), "the cold knocks out the weak, pushed %s" % pushed)
 	# who carries somebody in: both swim
 	s = duel({"arena": 3})
 	put(s, 0, mid + Vector3(-r - 1.9, 0, 0), PI / 2)
@@ -354,7 +376,7 @@ func _lake() -> void:
 	put(s, 0, mid)
 	s.players[0].invincible_t = 2.5
 	run(s, 2.2)
-	ok(s.players[0].state == St.SWIM, "the invincible do not freeze")
+	ok(s.players[0].state == St.SWIM and s.players[0].hp == 100, "the invincible do not freeze")
 	run(s, 0.5)
 	ok(s.players[0].state == St.DEAD, "until that is over")
 	# the client: runs in, turns, swims, climbs out
@@ -796,7 +818,7 @@ func _blind_tests() -> void:
 func test_items() -> void:
 	var b := Defs.bal
 	ok(Defs.ITEM_COUNT == 25, "25 items")
-	var expected := {1: 20, 2: 25, 3: 25, 4: 15, 5: 15, 6: 10, 7: 10, 8: 10, 9: 15, 10: 10, 11: 5, 12: 5, 13: 0, 14: 0, 15: 10, 16: 0, 17: 5, 18: 20, 19: 5, 20: 15}
+	var expected := {1: 20, 2: 25, 3: 25, 4: 25, 5: 15, 6: 25, 7: 25, 8: 25, 9: 25, 10: 25, 11: 5, 12: 5, 13: 0, 14: 0, 15: 10, 16: 0, 17: 5, 18: 20, 19: 5, 20: 15}
 	for t in expected: ok(Defs.item(t).damage == expected[t], "%s damage" % Defs.item(t).title)
 	for t in range(1, 26):
 		var def := Defs.item(t)
@@ -836,6 +858,7 @@ func test_items() -> void:
 			if v.state != St.NORMAL or v.slow_t > 0 or v.poop_t > 0 or v.dizzy_t > 0: affected = true
 		var lost := 100 - s.players[1].hp
 		ok(lost <= def.damage and (def.damage == 0 or lost >= def.damage / 2), "%s hurts %d of %d" % [def.title, lost, def.damage])
+		if t in [4, 6, 7, 8, 9, 10]: ok(lost == 25, "%s: exactly 25, not %d" % [def.title, lost])
 		ok(affected, "%s has an effect" % def.title)
 		if t in [2, 3, 15]: ok(high > 0.8 and high < 3.0, "%s sends them flying %.1f m" % [def.title, high])
 	_blind_tests()
