@@ -140,13 +140,15 @@ if something moves in Blender, move it there too. Ramps, stairs, torches and war
 by `FIXES` in `world_from_blend.py`, and `arena.gd` uses the same places. `./shots.sh <folder> world` photographs every arena, hazard and item.
 The code from before this file was added is in `backup/before-arena-file`.
 
-## Website on itch.io, server on Render
+## Website and server on Render
 
-- **Server:** `render.yaml` and `deploy/Dockerfile`. On render.com: New > Blueprint > this repository. The free plan sleeps after 15 minutes without
-  players and needs about a minute to wake up; the game waits for it. Render passes no UDP on, so the apps use WebSocket too.
-- The address is `ONLINE` in `game/scripts/net/net.gd`. If Render gives the service another name, change it there and build everything again.
-- **Website:** `./build-itch.sh` creates `build/riot-rumble-itch.zip`. On itch.io: kind of project HTML, upload the zip, "This file will be played in the browser".
-- Update the server, the website and the apps together.
+- Two free services: the website `riot-rumble` (static, never sleeps) and the game server `riot-rumble-server` (`deploy/Dockerfile`), described in `render.yaml`.
+- The server sleeps after 15 minutes without players and needs about a minute to wake up; the game waits for it. Render passes no UDP on, so the
+  apps use WebSocket too. Both services share 5 GB of traffic a month; a first visit takes about 28 MB, a player in a match about 27 MB an hour.
+- **Update the website:** `./publish-website.sh`. It replaces the branch `website`, which holds only the built files, and Render picks it up.
+- **Update the server:** push to the branch it is built from. Running matches end. Update server, website and apps together.
+- The server's address is `ONLINE` in `game/scripts/net/net.gd`. If it changes, build everything again.
+- `./build-itch.sh` packs the same website as a zip for itch.io.
 
 ## Online server on a machine of your own
 

@@ -17,7 +17,7 @@ enum S2C { WELCOME, LIST, ROOM, LEFT, ERROR, MATCH, EVENTS, CLOSING }
 const PORT := 7777
 const LAN_PORT := 7778
 ## Where Play Online goes unless Settings says otherwise. WebSocket, because Render passes no UDP on.
-const ONLINE := "wss://riot-rumble.onrender.com/play"
+const ONLINE := "wss://riot-rumble-server.onrender.com/play"
 const WAKE_SECONDS := 100.0      # a free server sleeps when nobody plays, and needs about a minute to get up
 const RANGE_CODER := 1   # ENetConnection.COMPRESS_RANGE_CODER
 ## Browsers have no UDP. They play online over WebSocket (WebLink, WebGate), and a match against bots runs inside the page.
@@ -85,9 +85,9 @@ func _open_gate(port: int, max_guests: int) -> Error:
 	add_child(gate)
 	return gate.open(port, max_guests)
 
-## On our own server the website and the game share one address. On itch.io the game is somewhere else.
+## On our own server the website and the game share one address. On Render and itch.io the server is somewhere else.
 static func web_address() -> String:
-	if JavaScriptBridge.eval("/(^|\\.)itch\\.(zone|io)$/.test(location.hostname)", true): return ONLINE
+	if JavaScriptBridge.eval("/(^|\\.)(onrender\\.com|itch\\.(zone|io))$/.test(location.hostname)", true): return ONLINE
 	return str(JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play'", true))
 
 func join(address: String, port := PORT, lan := false) -> void:
