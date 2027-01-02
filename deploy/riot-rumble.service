@@ -1,0 +1,21 @@
+# Installed by deploy/deploy-server.sh as /etc/systemd/system/riot-rumble.service
+[Unit]
+Description=Riot Rumble game server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=riotrumble
+StateDirectory=riot-rumble
+Environment=HOME=/var/lib/riot-rumble
+WorkingDirectory=/var/lib/riot-rumble
+ExecStart=/opt/riot-rumble/godot --headless --main-pack /opt/riot-rumble/server.pck -- --server --port 7777 --web-port 7780 --rooms 10 --peers 200
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

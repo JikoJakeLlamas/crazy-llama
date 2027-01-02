@@ -1,4 +1,4 @@
-# Crazy Llama
+# Riot Rumble
 
 Cartoon 3D arena brawler for up to 20 players. Godot 4.8, GDScript, native ENet. No plugins.
 Players build their own character, male or female. The parts come from `Crazy_Llama_Male_Avatar_Studio_Closed_Lips_V2.blend` and `Crazy_Llama_Female_Avatar_Integrated_Lips_V3.blend`; Factory Madness, Crazy Playground, Frozen Kingdom and Wild Jungle come from `Crazy_Llama_Arenas_V2.blend`, Lava Island from `Crazy_Llama_Lava_Island_Animated.blend`, and the 25 items from `Crazy_Llama_25_Meshy_Objects.blend`.
@@ -9,11 +9,13 @@ The llama, scenery outside the walls, effects, most animations, voices, tunes an
 | What | How |
 |---|---|
 | Play on this computer | `play.bat` |
-| Play alone against bots | `server.bat`, then `play.bat` > Play Online > Create room |
-| Preview in a browser, bots only | `play-web.bat`, opens http://localhost:8060 |
+| Play alone against bots | `server.bat`, then `play.bat` > Settings > server address `127.0.0.1`, then Play Online > Create room |
+| Play in a browser | `play-web.bat`, opens http://localhost:8060. For Play Online also start a server with `--web-port 7780` |
 | Browser files for a web host | `./build-web.sh`, then upload everything in `build/web/` |
 | Play on local Wi-Fi | Local Wi-Fi > Create LAN room; others open the same screen |
-| Android test build | `build-android.bat`, creates `build/crazy-llama-debug.apk` |
+| Android test build | `build-android.bat`, creates `build/riot-rumble-debug.apk` |
+| Android app, on a Mac | `./build-android.sh`, creates `build/riot-rumble.apk`, signed with the release key |
+| iPhone/iPad app, on a Mac | `./build-ios.sh`, creates `build/riot-rumble-unsigned.ipa`; `IOS_TEAM_ID=<team> ./build-ios.sh` creates a signed `build/riot-rumble.ipa` |
 | Open in the editor | `tools/godot/Godot_v4.8-stable_win64.exe --path game -e` |
 
 After cloning the repository, once:
@@ -24,7 +26,7 @@ After cloning the repository, once:
 
 Builds (`build/`), Godot and signing keys are never committed, see `.gitignore`.
 
-Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, hold Shift to run, Q dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The player can move every button and the joystick, resize them (60–160%) and make them fainter (20–100%): Settings, or the pause button in a match. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
+Keyboard: WASD, J punch, K kick, L grab and L again to throw or use, O drop, Space jump, hold Shift to run, Q dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The player can move every button and the joystick, resize them (60–160%) and make them fainter (20–100%): Settings, or the pause button in a match. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
 
 Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, roundhouse, drop kick and so on). The host picks one at random, never the same twice in a row; damage, timing and reach do not change. The poses are in `rig.gd` (`_punch`, `_kick`), the number of looks in `defs.gd` (`MOVES`). See them all with `./shots.sh <folder> moves`.
 
@@ -138,23 +140,37 @@ if something moves in Blender, move it there too. Ramps, stairs, torches and war
 by `FIXES` in `world_from_blend.py`, and `arena.gd` uses the same places. `./shots.sh <folder> world` photographs every arena, hazard and item.
 The code from before this file was added is in `backup/before-arena-file`.
 
-## Online server
+## Website and server on Render
 
-1. Rent a VPS that allows inbound UDP. Open UDP 7777 in its firewall.
-2. Either use `deploy/Dockerfile`, or copy `game/` to `/srv/game`, the Linux Godot 4.8 binary to `/opt/godot`, run
-   `/opt/godot --headless --path /srv/game --import` once and install `deploy/crazy-llama.service`.
+- Two free services: the website `riot-rumble` (static, never sleeps) and the game server `riot-rumble-server` (`deploy/Dockerfile`), described in `render.yaml`.
+- The server sleeps after 15 minutes without players and needs about a minute to wake up; the game waits for it. Render passes no UDP on, so the
+  apps use WebSocket too. Both services share 5 GB of traffic a month; a first visit takes about 28 MB, a player in a match about 27 MB an hour.
+- **Update the website:** `./publish-website.sh`. It replaces the branch `website`, which holds only the built files, and Render picks it up.
+- **Update the server:** push to the branch it is built from. Running matches end. Update server, website and apps together.
+- The server's address is `ONLINE` in `game/scripts/net/net.gd`. If it changes, build everything again.
+- `./build-itch.sh` packs the same website as a zip for itch.io.
+
+## Online server on a machine of your own
+
+1. Get a server (Intel/AMD or ARM) with Ubuntu or Debian; 1 GB of memory is enough. Open UDP 7777 in its firewall, and for the website TCP 80 and 443.
+   The website also needs a domain name that points to the server's address, because browsers insist on a certificate.
+2. On the Mac: `deploy/deploy-server.sh USER@SERVER_IP DOMAIN`, without the domain for the game server alone. It installs the service
+   `riot-rumble` and Caddy, which serves the website and gets the certificate. Run it again to update both; running matches end.
+   Log: `journalctl -u riot-rumble -f`.
 3. In the game: Settings > Online server address. Before release, change the default `server` in `game/scripts/ui/settings.gd`.
 
-Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traffic is about 7.5 KB/s down per client, so roughly
+Options after `--`: `--server --port 7777 --web-port 7780 --rooms 10 --peers 200`. Measured traffic is about 7.5 KB/s down per client, so roughly
 150 KB/s for a full room before packet headers.
 
 ## Android and iOS
 
 - `game/export_presets.cfg` targets arm64 and armv7. The Android SDK, JDK and debug key are read from the Llama Town project
   (`GameOfTheYear/tools/android`), as set in `tools/godot/editor_data/editor_settings-4.8.tres`. If that folder moves, set the paths in the editor.
-- For the store, create your own release key, keep it out of the repository, and export an AAB (needs the Gradle build option).
-- iOS needs a Mac with Xcode, an Apple developer account and the iOS export templates. Set a Local Network usage text
-  (`NSLocalNetworkUsageDescription`). Broadcast needs Apple's multicast entitlement; the built-in address scan and manual IP do not.
+- On a Mac, everything is in `tools/godot/`: `Godot.app`, and in `editor_data/` the export templates, `java-sdk-17`, `android-sdk` and `keystores`.
+- The release key is `release.keystore` with `release.password` in `editor_data/keystores`, not in git. Keep a copy somewhere safe: without it, installed apps cannot be updated.
+- Google Play wants an AAB instead of an APK (needs the Gradle build option).
+- iOS needs a Mac with Xcode and its iOS platform (`xcodebuild -downloadPlatform iOS`), the iOS export templates, and an Apple developer account for signing.
+  An unsigned `.ipa` does not install on an iPhone. The Local Network usage text is in the iOS preset. Broadcast needs Apple's multicast entitlement; the built-in address scan and manual IP do not.
 
 ## Rules chosen where the brief was open
 
@@ -177,8 +193,9 @@ Options after `--`: `--server --port 7777 --rooms 10 --peers 200`. Measured traf
 - The male model was made with its cap on, so it has no skin under the cap. The converter builds the forehead and the back of the head.
 - **Placeholder art:** the approved icon and a llama model were not supplied. The llama, `icon.png` and `icon_fg.png` are stand-ins.
 - Not yet run on any phone, iPhone, real hotspot or internet server. Frame rate, heat and touch feel there are unknown.
-- The Docker and systemd files have not been run.
-- The browser version is a preview against bots. Browsers have no UDP, so it cannot join online or LAN rooms.
+- The server and website were tested in Ubuntu containers (Intel and ARM). The systemd services and a real certificate have not been run.
+- Browsers have no UDP. They play online over WebSocket (`web_link.gd`, and `web_gate.gd` on the server) in the same rooms as the apps, but cannot
+  use local Wi-Fi rooms. On a bad connection they lag more than the apps, because a lost packet holds up the ones behind it.
 - LAN rooms can be filled with bots, so a LAN room also works for playing alone.
 - If the LAN host locks the phone or switches app, the match freezes and then ends. There is no host migration.
 - LAN discovery scans the last 256 addresses of the network. On unusual networks type the IP address.

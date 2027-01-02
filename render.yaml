@@ -1,0 +1,28 @@
+# Render Blueprint: the online server and the website. See "Website and server on Render" in README.md.
+services:
+  - type: web
+    name: riot-rumble-server
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    branch: riot-rumble-online
+    plan: free
+    region: singapore
+    healthCheckPath: /
+    envVars:
+      # The free plan has a tenth of a processor, about one full room.
+      - key: ROOMS
+        value: "3"
+      - key: PEERS
+        value: "60"
+  # Render cannot build the website itself. ./publish-website.sh builds it on a Mac and puts it on the branch "website".
+  - type: web
+    name: riot-rumble
+    runtime: static
+    branch: website
+    buildCommand: "true"
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff

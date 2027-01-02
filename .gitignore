@@ -9,3 +9,4 @@ build/
 *.jks
 .playwright-mcp/
 backup/
+.env
