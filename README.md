@@ -172,6 +172,11 @@ Options after `--`: `--server --port 7777 --web-port 7780 --rooms 10 --peers 200
 - iOS needs a Mac with Xcode and its iOS platform (`xcodebuild -downloadPlatform iOS`), the iOS export templates, and an Apple developer account for signing.
   An unsigned `.ipa` does not install on an iPhone. The Local Network usage text is in the iOS preset. Broadcast needs Apple's multicast entitlement; the built-in address scan and manual IP do not.
 
+## Rooms
+
+- **Public** rooms are open to everybody. **Private** ones are in the list with a lock and ask for a passcode of 4 to 8 letters or digits; without one the game makes up four digits. Everybody in the room sees it, to tell friends. The room code works for both. The server checks the passcode (`room_server.gd`) and makes a player wait 30 seconds after five wrong ones.
+- Players change their name on the home screen (tap the name), under My Character or in Settings, in a room too.
+
 ## Rules chosen where the brief was open
 
 - A tie after overtime is a draw. A best-of series that ends level is a draw.
@@ -180,7 +185,7 @@ Options after `--`: `--server --port 7777 --web-port 7780 --rooms 10 --peers 200
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
 - Whoever was grabbed cannot be grabbed again by anyone for 3 seconds, counted from when they are back on their feet (`regrab_immunity` in `balance.gd`).
-- Energy: running (1.75 times as fast as walking) empties it in 1 second, a jump takes 20% and is not possible with less, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
+- Energy: running (1.75 times as fast as walking) empties it in 1 second, a jump takes 20% and a dodge 30%, neither is possible with less, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
 - The hit of an enemy knocks a weapon out of the hands. It lands up to 1.7 m away and anyone can take it after 0.45 seconds, with the uses it had left. Potions, shields and the like stay, and so does everything while a shield takes the whole blow (`disarm_chance`, `disarm_distance`, `disarm_wait` in `balance.gd`).
 - Poop on the face covers the eyes for 3.5 seconds: the screen is smeared and the map is hidden. Walking, running and hitting work as usual, only the aiming help is gone.
 - A rocket flies up to 8 m. Every thrown item stops within 5 m, rolling included.

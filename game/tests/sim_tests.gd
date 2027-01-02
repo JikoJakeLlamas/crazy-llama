@@ -447,6 +447,19 @@ func _energy_tests() -> void:
 		ok(p.on_floor == (e < 0.2), "a jump with %d%% energy" % roundi(e * 100))
 		ok(absf(p.energy - (e - 0.2 if e >= 0.2 else e)) < 0.01, "leaves %d%%" % roundi(p.energy * 100))
 		ok(pred.me.on_floor == p.on_floor and absf(pred.me.energy - p.energy) < 0.01, "and the client knows")
+	# dodging
+	for e in [1.0, 0.3, 0.25]:
+		s = duel()
+		p = s.players[0]
+		pred = Predictor.new(s.arena)
+		pred.me.slot = 0
+		p.energy = e
+		pred.correct(s.tick, s.own_snapshot(0), p.yaw)
+		pred.tick(Vector2.ZERO, Defs.B_DODGE)
+		press(s, 0, Defs.B_DODGE)
+		ok((p.state == St.DODGE) == (e > 0.29), "a dodge with %d%% energy" % roundi(e * 100))
+		ok(absf(p.energy - (e - 0.3 if e > 0.29 else e)) < 0.01, "a dodge leaves %d%%" % roundi(p.energy * 100))
+		ok(pred.me.state == p.state and absf(pred.me.energy - p.energy) < 0.01, "and the client knows of the dodge")
 	# lifting and throwing
 	s = duel()
 	p = s.players[0]

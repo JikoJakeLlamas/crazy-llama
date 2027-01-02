@@ -7,13 +7,14 @@ signal connection_lost(reason: String, retrying: bool)
 signal rooms_listed(list: Array)
 signal room_updated(room: Dictionary)
 signal room_left(reason: String)
+signal room_locked(code: String, wrong: bool)     # that room wants a passcode, or another one
 signal failed(message: String)
 signal match_started(state: Dictionary)
 signal snapshot(shared: PackedByteArray, own: PackedByteArray)
 signal match_events(list: Array)
 
 enum C2S { HELLO, LIST, CREATE, JOIN, LEAVE, SET, START, CONFIG, SYNC, LOADED }
-enum S2C { WELCOME, LIST, ROOM, LEFT, ERROR, MATCH, EVENTS, CLOSING }
+enum S2C { WELCOME, LIST, ROOM, LEFT, ERROR, MATCH, EVENTS, CLOSING, LOCKED }
 const PORT := 7777
 const LAN_PORT := 7778
 ## Where Play Online goes unless Settings says otherwise. WebSocket, because Render passes no UDP on.
@@ -243,6 +244,7 @@ func _handle(op: int, data: Variant) -> void:
 			room = {}
 			room_left.emit(str(data))
 		S2C.ERROR: failed.emit(str(data))
+		S2C.LOCKED: room_locked.emit(data.code, data.wrong)
 		S2C.MATCH: match_started.emit(data)
 		S2C.EVENTS: match_events.emit(data)
 		S2C.CLOSING:

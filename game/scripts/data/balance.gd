@@ -56,6 +56,7 @@ extends Resource
 @export var energy_regen_time := 10.0     ## Seconds that fill an empty bar while not running.
 @export var throw_player_energy := 0.6    ## Paid at the throw, and needed to lift someone.
 @export var jump_energy := 0.2             ## Every jump costs this much, and needs it.
+@export var dodge_energy := 0.3            ## The same for a dodge.
 @export var run_again_energy := 0.15      ## Whoever ran until the bar was empty can run again from here.
 @export_group("Throwing")
 @export var max_throw_distance := 5.0

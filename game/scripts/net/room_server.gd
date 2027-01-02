@@ -4,6 +4,10 @@ extends Node
 
 const SEAT_SECONDS := 60.0
 const LOAD_SECONDS := 20.0      # this long everybody waits for the slowest device, somebody alone three times as long
+const WRONG_MAX := 5            # passcodes
+const WRONG_SECONDS := 30.0
+const PASS_LEAST := 4
+const PASS_MOST := 8
 const S := preload("res://scripts/net/net.gd").S2C
 const C := preload("res://scripts/net/net.gd").C2S
 
@@ -60,11 +64,13 @@ func receive(peer: int, op: int, data: Variant) -> void:
 	if not peers.has(peer) or not _allow(peer, "ops", 20): return
 	var room: Room = rooms.get(peers[peer].room)
 	match op:
-		C.LIST: Net.tell(peer, S.LIST, _public_rooms())
+		C.LIST: Net.tell(peer, S.LIST, _listed_rooms())
 		C.CREATE:
 			if data is Dictionary and not room: _create(peer, data)
 		C.JOIN:
-			if data is String and not room: _join(peer, data.to_upper().strip_edges())
+			# A code, or a code with the passcode of a private room.
+			if data is String: data = {"code": data}
+			if data is Dictionary and data.get("code") is String and not room: _join(peer, data.code.left(8).to_upper().strip_edges(), clean_pass(data.get("pass", "")))
 		C.LEAVE:
 			if room: _leave(room, peer)
 		C.SET:
@@ -104,7 +110,25 @@ static func _int(d: Dictionary, k: String, lo: int, hi: int, def: int) -> int:
 	var v: Variant = d.get(k, def)
 	return clampi(int(v), lo, hi) if v is int or v is float else def
 
+## Capital letters and digits, so that it can be told to a friend across the room.
+static func clean_pass(v: Variant) -> String:
+	var s := ""
+	if v is String:
+		for c: String in v.left(40).to_upper():
+			if (c >= "A" and c <= "Z") or (c >= "0" and c <= "9"): s += c
+	return s.left(PASS_MOST)
+
+static func random_pass() -> String:
+	return "%04d" % randi_range(0, 9999)
+
 static func clean_config(d: Dictionary) -> Dictionary:
+	var c := _clean_rules(d)
+	# A private room always has a passcode, a public one never.
+	c.pass = "" if c.public else clean_pass(d.get("pass", ""))
+	if not c.public and c.pass.length() < PASS_LEAST: c.pass = random_pass()
+	return c
+
+static func _clean_rules(d: Dictionary) -> Dictionary:
 	return {
 		"name": clean_text(d.get("name", ""), 24, "Llama room"),
 		"public": bool(d.get("public", true)) if d.get("public", true) is bool else true,
@@ -152,13 +176,13 @@ func _hello(peer: int, d: Dictionary) -> void:
 
 # ---------------------------------------------------------------- rooms
 
-func _public_rooms() -> Array:
+## Private rooms are in the list too, with a lock. Their passcode is known only to those inside.
+func _listed_rooms() -> Array:
 	var out := []
 	for code in rooms:
 		var r: Room = rooms[code]
-		if r.cfg.public:
-			out.append({"code": code, "name": r.cfg.name, "ffa": r.cfg.ffa, "arena": r.cfg.arena, "players": r.members.size(), "max": capacity(r), "playing": r.sim != null})
-			if out.size() >= 50: break
+		out.append({"code": code, "name": r.cfg.name, "ffa": r.cfg.ffa, "arena": r.cfg.arena, "players": r.members.size(), "max": capacity(r), "playing": r.sim != null, "locked": not r.cfg.public})
+		if out.size() >= 50: break
 	return out
 
 static func capacity(r: Room) -> int:
@@ -175,12 +199,23 @@ func _create(peer: int, d: Dictionary) -> void:
 	r.cfg = clean_config(d)
 	rooms[r.code] = r
 	_log("room %s created" % r.code)
-	_join(peer, r.code)
+	_join(peer, r.code, r.cfg.pass)
 
-func _join(peer: int, code: String) -> void:
+func _join(peer: int, code: String, word := "") -> void:
 	var r: Room = rooms.get(code)
 	if not r:
 		Net.tell(peer, S.ERROR, "No room with that code")
+		return
+	if not r.cfg.public and word != r.cfg.pass:
+		if word != "":
+			# Nobody gets to try all of them: after five wrong ones there is a pause.
+			var p: Dictionary = peers[peer]
+			if now() < p.get("locked_until", 0.0):
+				Net.tell(peer, S.ERROR, "Too many wrong passcodes. Wait a moment")
+				return
+			p.wrong = p.get("wrong", 0) + 1
+			if p.wrong % WRONG_MAX == 0: p.locked_until = now() + WRONG_SECONDS
+		Net.tell(peer, S.LOCKED, {"code": code, "wrong": word != ""})
 		return
 	if r.members.size() >= capacity(r):
 		Net.tell(peer, S.ERROR, "That room is full")
@@ -226,6 +261,9 @@ func _host(r: Room) -> int:
 	return 0
 
 func _update_member(r: Room, m: Member, d: Dictionary) -> void:
+	if d.has("name") and not r.sim:      # a match keeps the names it began with
+		m.name = clean_text(d.name, 14, m.name)
+		if peers.has(m.peer): peers[m.peer].name = m.name
 	if d.has("chr"): m.chr = Avatar.clean(_int(d, "chr", 0, Avatar.MAX, m.chr))
 	if d.has("team") and not r.cfg.ffa:
 		var t := _int(d, "team", 0, 1, m.team)

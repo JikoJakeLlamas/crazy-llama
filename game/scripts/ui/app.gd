@@ -7,7 +7,7 @@ var stage: Stage
 var game: GameView
 var finder: LanFinder
 var screen := ""
-var cfg := {"name": "", "public": true, "ffa": false, "elimination": false, "bots": true, "best_of": 1, "arena": 0, "size_a": 5, "size_b": 5, "ffa_size": 20, "difficulty": 1}
+var cfg := {"name": "", "public": true, "pass": "", "ffa": false, "elimination": false, "bots": true, "best_of": 1, "arena": 0, "size_a": 5, "size_b": 5, "ffa_size": 20, "difficulty": 1}
 var lan := false
 var last_result := {}
 var toast: Label
@@ -46,6 +46,7 @@ func _ready() -> void:
 	Net.connection_lost.connect(_on_lost)
 	Net.rooms_listed.connect(_on_rooms)
 	Net.room_updated.connect(_on_room)
+	Net.room_locked.connect(_ask_pass)
 	Net.room_left.connect(func(why): if why != "": say(why); home() if lan else online())
 	Net.failed.connect(func(m): say(m); _stop_loading())
 	Net.match_started.connect(_on_match)
@@ -79,6 +80,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 func back() -> void:
 	if loading: return
+	if screen != "game" and root.has_node("ask"): _close_ask(); return
 	if root.has_node("controls"): root.get_node("controls").close(); return
 	match screen:
 		"home": if not Net.web: get_tree().quit()
@@ -184,7 +186,7 @@ func home() -> void:
 	menu.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	r.add_child(menu)
 	# Top right: who you are, help, settings.
-	var chip := Ui.button(me.name, Ui.PANEL, characters, 18, 0, "person")
+	var chip := Ui.button(me.name, Ui.PANEL, func(): characters(); (root.find_child("Name", true, false) as LineEdit).grab_focus.call_deferred(), 18, 0, "edit")
 	chip.custom_minimum_size.y = 52
 	var bar := Ui.row([chip, Ui.square("help", how_to, "click", Ui.PANEL), Ui.square("sliders", settings, "click", Ui.PANEL)], 10)
 	if Net.web and JavaScriptBridge.eval("document.fullscreenEnabled === true && !matchMedia('(pointer: coarse)').matches", true): bar.add_child(Ui.square("full", _full_screen, "click", Ui.PANEL))
@@ -224,11 +226,11 @@ func online() -> void:
 	code.custom_minimum_size = Vector2(180, 52)
 	_status = Ui.label("", 18, Ui.MUTED, false, true)
 	_list_box = Ui.col([], 8)
-	var right := Ui.col([Ui.primary("CREATE ROOM", create_room, "plus", 23, 270), _gap(0, 8), Ui.field("Join a private room", code),
+	var right := Ui.col([Ui.primary("CREATE ROOM", create_room, "plus", 23, 270), _gap(0, 8), Ui.field("Join with a room code", code),
 		Ui.button("Join", Ui.GLASS, func(): Net.request(Net.C2S.JOIN, code.text), 20), _spacer(), Ui.label("Playing alone? Create a room and leave the bots on.", 15, Ui.MUTED, false, true)])
 	r.add_child(Ui.col([_header("PLAY ONLINE"), _expand(Ui.row([Ui.grow(Ui.panel(Ui.col([_status, Ui.scroll(_list_box)])), 2.4), Ui.panel(right)], 16))], 16))
 	if Net.online():
-		_status.text = "Public rooms"
+		_status.text = "Rooms"
 		Net.request(Net.C2S.LIST)
 	else:
 		_status.text = "Connecting..." if Net.web else "Connecting to %s..." % Settings.data.server
@@ -244,7 +246,7 @@ func _on_connected() -> void:
 		if Net.server: Net.request(Net.C2S.CREATE, cfg)
 		elif Net.room.is_empty(): Net.request(Net.C2S.JOIN if _pending_code != "" else Net.C2S.LIST, _pending_code if _pending_code != "" else null)
 	elif screen == "online":
-		if _status: _status.text = "Public rooms"
+		if _status: _status.text = "Rooms"
 		Net.request(Net.C2S.LIST)
 
 func _on_lost(reason: String, retrying: bool) -> void:
@@ -269,7 +271,7 @@ func _on_rooms(list: Array) -> void:
 		return
 	if not _list_box: return
 	for c in _list_box.get_children(): c.queue_free()
-	if list.is_empty(): _list_box.add_child(Ui.label("No public rooms yet. Create the first one!", 20, Color.WHITE))
+	if list.is_empty(): _list_box.add_child(Ui.label("No rooms yet. Create the first one!", 20, Color.WHITE))
 	for m in list:
 		var b := _room_card(m.name, "%s, %s" % ["Royal Rumble" if m.ffa else "Teams", Defs.ARENAS[m.arena]], m, func(): Net.request(Net.C2S.JOIN, m.code))
 		b.disabled = m.playing or m.players >= m.max
@@ -277,7 +279,7 @@ func _on_rooms(list: Array) -> void:
 
 ## One room in a list: name, what is played, how full it is.
 func _room_card(title: String, sub: String, m: Dictionary, cb: Callable) -> Button:
-	var b := Ui.card("play", title, sub, Ui.GLASS, cb)
+	var b := Ui.card("lock" if m.get("locked", false) else "play", title, sub + (", private" if m.get("locked", false) else ""), Ui.GLASS, cb)
 	b.get_child(0).get_child(0).add_child(Ui.chip("Playing" if m.playing else "%d / %d" % [m.players, m.max], "people", Color(0, 0, 0, 0.3)))
 	for n: Control in b.find_children("*", "Control", true, false): n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return b
@@ -391,12 +393,78 @@ func _config_screen(title: String, action: String, done: Callable) -> void:
 			modes.add_child(Ui.row([Ui.grow(Ui.stepper(cfg.size_a, 1, 10, func(v): cfg.size_a = v; again.call(again), "Red ", Color(Defs.TEAM_COLORS[0], 0.85))), vs,
 				Ui.grow(Ui.stepper(cfg.size_b, 1, 10, func(v): cfg.size_b = v; again.call(again), "Blue ", Color(Defs.TEAM_COLORS[1], 0.85)))], 12))
 	fill.call(fill)
-	var left := Ui.col([Ui.field("Room name", name_), Ui.field("Mode", Ui.choice(["Teams", "Royal Rumble"], int(cfg.ffa), func(i): cfg.ffa = i == 1; fill.call(fill))), modes], 12)
+	var left := Ui.col([Ui.field("Room name", name_)], 12)
+	if not (Net.web and lan): left.add_child(_who_can_join())
+	for c in [Ui.field("Mode", Ui.choice(["Teams", "Royal Rumble"], int(cfg.ffa), func(i): cfg.ffa = i == 1; fill.call(fill))), modes]: left.add_child(c)
 	var right := Ui.col([Ui.field("Rounds", Ui.choice(["One", "Best of 3", "Best of 5"], cfg.best_of / 2, func(i): cfg.best_of = [1, 3, 5][i])),
 		Ui.field("After a knockout", Ui.choice(["Come back", "Out for good"], int(cfg.elimination), func(i): cfg.elimination = i == 1)),
 		Ui.field("Bots in the empty places", Ui.choice(["Off", "Easy", "Normal", "Hard"], cfg.difficulty + 1 if cfg.bots else 0, func(i): cfg.bots = i > 0; if i: cfg.difficulty = i - 1))], 12)
-	if not lan: right.add_child(Ui.field("Who can join", Ui.choice(["With the code", "Everyone"], int(cfg.public), func(i): cfg.public = i == 1)))
-	r.add_child(Ui.col([_header(title, Ui.primary(action, done, "check" if action == "SAVE" else "play", 23, 220)), arenas, _expand(Ui.row([Ui.grow(Ui.panel(Ui.scroll(left))), Ui.grow(Ui.panel(Ui.scroll(right)))], 16))], 14))
+	r.add_child(Ui.col([_header(title, Ui.primary(action, func(): if _pass_is_good(): done.call(), "check" if action == "SAVE" else "play", 23, 220)), arenas, _expand(Ui.row([Ui.grow(Ui.panel(Ui.scroll(left))), Ui.grow(Ui.panel(Ui.scroll(right)))], 16))], 14))
+
+## Public, or private with a passcode that is shown to everybody in the room.
+func _who_can_join() -> Control:
+	var word := _pass_field(cfg.pass)
+	word.text_changed.connect(func(t): cfg.pass = RoomServer.clean_pass(t))
+	var lock := Ui.field("Passcode, 4 to 8 letters or digits", word)
+	lock.visible = not cfg.public
+	return Ui.col([Ui.field("Who can join", Ui.choice(["Public", "Private"], int(not cfg.public), func(i):
+		cfg.public = i == 0
+		if i == 1 and cfg.pass == "": cfg.pass = RoomServer.random_pass(); word.text = cfg.pass
+		lock.visible = i == 1)), lock], 12)
+
+func _pass_field(text := "") -> LineEdit:
+	var e := LineEdit.new()
+	e.name = "Passcode"
+	e.text = text
+	e.max_length = RoomServer.PASS_MOST
+	e.custom_minimum_size.y = 50
+	return e
+
+func _pass_is_good() -> bool:
+	if cfg.public or (Net.web and lan) or cfg.pass.length() >= RoomServer.PASS_LEAST: return true
+	say("The passcode needs at least %d letters or digits" % RoomServer.PASS_LEAST)
+	return false
+
+## The room is private. It is asked for near the top, above the keyboard of a phone.
+func _ask_pass(code: String, wrong: bool) -> void:
+	if screen != "online" and screen != "lan": return
+	var word := _pass_field()
+	word.placeholder_text = "PASSCODE"
+	word.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var go := func(_t := "") -> void:
+		var w := RoomServer.clean_pass(word.text)
+		if w == "": return
+		_close_ask(false)
+		Net.request(Net.C2S.JOIN, {"code": code, "pass": w})
+	word.text_submitted.connect(go)
+	_ask(Ui.col([Ui.title("PRIVATE ROOM", 28, Color.WHITE, true), Ui.label("Wrong passcode. Try again." if wrong else "Ask the host for the passcode.", 18, Ui.RED.lightened(0.35) if wrong else Ui.MUTED, true), word,
+		Ui.row([Ui.grow(Ui.button("Cancel", Ui.GLASS, _close_ask, 20, 150, "", "back")), Ui.grow(Ui.primary("JOIN", go, "play", 21, 200))], 12)], 12), true)
+	word.grab_focus.call_deferred()
+
+## A question over the screen.
+func _ask(content: Control, at_top := false) -> void:
+	if root.has_node("ask"): root.get_node("ask").free()
+	var dim := ColorRect.new()
+	dim.name = "ask"
+	dim.color = Color(0.03, 0.02, 0.09, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var middle := CenterContainer.new()
+	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if at_top: middle.anchor_bottom = 0.56
+	var p := Ui.panel(content)
+	p.add_theme_stylebox_override("panel", Ui.box(Color(Ui.PANEL, 0.97), 22, Ui.LINE, 20))
+	middle.add_child(p)
+	dim.add_child(middle)
+	# Outside the margins, so that the shade covers the whole screen.
+	dim.top_level = true
+	root.add_child(dim)
+
+func _close_ask(given_up := true) -> void:
+	if root.has_node("ask"):
+		var a := root.get_node("ask")
+		a.name = "asked"
+		a.queue_free()
+	if given_up and lan and screen == "lan": Net.close()     # it was connected only for this room
 
 func _arena_card(i: int, cb: Callable) -> Button:
 	var b := Ui.button("", Color(0, 0, 0, 0), cb, 18, 0, "", "select")
@@ -438,7 +506,7 @@ func _on_room(room: Dictionary) -> void:
 	var first := screen != "lobby" and screen != "saving"
 	lobby()
 	# After the screen change, because a LAN host receives the answer inside this call.
-	if first: Net.request(Net.C2S.SET, {"chr": Settings.data.avatar})
+	if first: Net.request(Net.C2S.SET, {"chr": Settings.data.avatar, "name": Settings.data.name})
 
 func lobby() -> void:
 	var room := Net.room
@@ -452,7 +520,10 @@ func lobby() -> void:
 	var share := "Code  %s" % room.code
 	if lan: share = "IP  %s" % (", ".join(Net.local_addresses()) if Net.server and not Net.local_addresses().is_empty() else "connected") if Net.server else "Connected to host"
 	if Net.web and lan: share = "Against bots"
-	var facts := Ui.row([Ui.chip(Defs.ARENAS[c.arena], "globe"), Ui.chip("Royal Rumble" if c.ffa else "%d v %d" % [c.size_a, c.size_b], "people"), Ui.chip("One round" if c.best_of == 1 else "Best of %d" % c.best_of, "again")], 8)
+	var facts := HFlowContainer.new()       # a second line in a narrow window
+	for k in ["h_separation", "v_separation"]: facts.add_theme_constant_override(k, 8)
+	for f in [Ui.chip(Defs.ARENAS[c.arena], "globe"), Ui.chip("Royal Rumble" if c.ffa else "%d v %d" % [c.size_a, c.size_b], "people"), Ui.chip("One round" if c.best_of == 1 else "Best of %d" % c.best_of, "again")]: facts.add_child(f)
+	if not c.get("public", true) and not (Net.web and lan): facts.add_child(Ui.chip("Passcode  %s" % c.pass, "lock"))
 	if c.elimination: facts.add_child(Ui.chip("Out for good", "exit"))
 	facts.add_child(Ui.chip(["Easy", "Normal", "Hard"][c.difficulty] + " bots" if c.bots else "No bots", "bot"))
 	var lists := Ui.row([], 16)
@@ -529,7 +600,9 @@ func characters() -> void:
 		elif e is InputEventMagnifyGesture: stage.zoom_by(1.0 / clampf(e.factor, 0.5, 2.0))
 		elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]: stage.zoom_by(0.92 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.92))
 	r.add_child(drag)
-	var rows := Ui.col([], 7)
+	var called := _row_name(0)
+	called.text = "Name"
+	var rows := Ui.col([Ui.row([called, Ui.grow(_name_field())], 8)], 7)
 	var genders: Array[Button] = []
 	for g in 2:
 		var b := Ui.button(Avatar.NAMES[g][0][g], Ui.GLASS, func(): change.call(Avatar.GENDER, g), 19, 0, "", "select")
@@ -566,6 +639,20 @@ func characters() -> void:
 	r.add_child(page)
 	for f in refresh: f.call()
 
+## The name can be changed at any time, in a room too. An empty one does not count.
+func _name_field() -> LineEdit:
+	var e := LineEdit.new()
+	e.name = "Name"
+	e.text = Settings.data.name
+	e.max_length = 14
+	e.custom_minimum_size.y = 50
+	e.text_changed.connect(func(t: String):
+		if t.strip_edges() == "": return
+		Settings.data.name = t.strip_edges()
+		Settings.save_all())
+	e.focus_exited.connect(func(): if e.text.strip_edges() == "": e.text = Settings.data.name)
+	return e
+
 func _row_name(slot: int) -> Label:
 	var l := Ui.label(Avatar.SLOTS[slot], 16, Ui.MUTED)
 	l.custom_minimum_size.x = 92
@@ -585,7 +672,7 @@ func how_to() -> void:
 		[["On a phone", "Left thumb: move. Right thumb: PUNCH (%d damage, quick), KICK (%d, slow, big push), GRAB, DODGE, JUMP and RUN (tap it on and off). The buttons change with what you are carrying." % [b.punch_damage, b.kick_damage]],
 		["On a computer", "WASD to move. J punch, K kick, L to grab, L again to throw or use, O drop, Space to jump, hold Shift to run, Q to dodge."],
 		["Grab and throw", "GRAB picks up items and opponents. While carrying you can only move, throw or drop. A thrown opponent takes %d to %d damage, more when they fall from upstairs. If someone lifts you, mash the buttons to wriggle free. A hit from an opponent knocks the weapon out of your hands. Back on your feet, nobody can grab you for %d seconds." % [b.throw_player_damage_min, b.throw_player_damage_max, b.regrab_immunity]],
-		["Energy", "The blue bar below your health. Running empties it in %s seconds, a jump takes %d%%. Throwing an opponent takes %d%%, and you need that much to lift one. It fills up again in %d seconds while you are not running." % [String.num(b.run_time, 1).trim_suffix(".0"), roundi(b.jump_energy * 100), roundi(b.throw_player_energy * 100), b.energy_regen_time]],
+		["Energy", "The blue bar below your health. Running empties it in %s seconds, a jump takes %d%%, a dodge %d%%. Throwing an opponent takes %d%%, and you need that much to lift one. It fills up again in %d seconds while you are not running." % [String.num(b.run_time, 1).trim_suffix(".0"), roundi(b.jump_energy * 100), roundi(b.dodge_energy * 100), roundi(b.throw_player_energy * 100), b.energy_regen_time]],
 		["Playing on local Wi-Fi", "Turn on one phone's hotspot or join the same router, open Local Wi-Fi, and let one player create the room. The full guide is on that screen."]]]
 	var place := MarginContainer.new()
 	_expand(place)
@@ -637,7 +724,7 @@ func settings() -> void:
 		h.custom_minimum_size = Vector2(200, 40)
 		h.value_changed.connect(func(v): s[k] = v; save.call(); if k == "sfx": Sfx.personal("select"))
 		return h
-	var left := Ui.col([Ui.field("Your name", field.call("name", 14)), Ui.field("Sound effects", slider.call("sfx")), Ui.field("Music", slider.call("music"))], 16)
+	var left := Ui.col([Ui.field("Your name", _name_field()), Ui.field("Sound effects", slider.call("sfx")), Ui.field("Music", slider.call("music"))], 16)
 	if not Net.web: left.add_child(Ui.field("Online server address and port", Ui.row([Ui.grow(field.call("server", 64), 3), Ui.grow(field.call("port", 5))])))
 	var right := Ui.col([Ui.field("Graphics", Ui.choice(["Low", "Medium", "High"], s.quality, func(i): s.quality = i; save.call())),
 		Ui.field("Frames per second (30 keeps a phone cool)", Ui.choice(["30", "60"], 0 if s.fps == 30 else 1, func(i): s.fps = [30, 60][i]; save.call())),
@@ -742,21 +829,10 @@ func _prepare(g: GameView, d: Dictionary) -> void:
 
 func _ask_leave() -> void:
 	if root.has_node("ask"): root.get_node("ask").queue_free(); return
-	var dim := ColorRect.new()
-	dim.name = "ask"
-	dim.color = Color(0.03, 0.02, 0.09, 0.6)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var words := Ui.label("The match keeps running." if not Net.server else "You are the host. The match ends for everyone.", 18, Ui.MUTED, true)
-	var p := Ui.panel(Ui.col([Ui.title("LEAVE THIS MATCH?", 28, Color.WHITE, true), words, _gap(0, 6),
+	_ask(Ui.col([Ui.title("LEAVE THIS MATCH?", 28, Color.WHITE, true), words, _gap(0, 6),
 		Ui.row([Ui.grow(Ui.button("Leave", Color(Ui.RED, 0.95), func(): _leave_room(), 20, 170, "exit", "back")), Ui.grow(Ui.primary("KEEP PLAYING", func(): root.get_node("ask").queue_free(), "play", 21, 240))], 12),
 		Ui.button("Place, size and opacity of the buttons", Ui.GLASS, controls, 18, 0, "sliders")]))
-	var middle := CenterContainer.new()
-	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	middle.add_child(p)
-	dim.add_child(middle)
-	# Outside the margins, so that the shade covers the whole screen.
-	dim.top_level = true
-	root.add_child(dim)
 
 func results() -> void:
 	var res := last_result

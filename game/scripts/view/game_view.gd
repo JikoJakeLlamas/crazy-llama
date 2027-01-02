@@ -309,7 +309,8 @@ func _physics_process(_dt: float) -> void:
 	if phase != MatchSim.Phase.PLAY and phase != MatchSim.Phase.OVERTIME:
 		mv = Vector2.ZERO
 		press = 0
-	if press & Defs.B_JUMP and pred.me.on_floor and pred.me.state == St.NORMAL and pred.me.energy < Defs.bal.jump_energy: hud.weak()
+	var p := pred.me
+	if p.state == St.NORMAL and ((press & Defs.B_JUMP and p.on_floor and p.energy < Defs.bal.jump_energy) or (press & Defs.B_DODGE and p.can_dodge and p.cd_dodge <= 0.0 and p.energy < Defs.bal.dodge_energy)): hud.weak()
 	Net.send_input(pred.tick(mv, press))
 
 func _unhandled_key_input(e: InputEvent) -> void:

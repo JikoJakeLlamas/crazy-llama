@@ -7,7 +7,7 @@ extends CanvasLayer
 const LAYER := 15          # over the match and the menus, under the messages
 const LEAST := 1.0         # seconds; anything shorter is only a flicker
 const LEAVE := 0.4
-const TIPS := ["A jump costs 20% energy. Running empties it in a second!", "Grab somebody, then throw them off the upper floor.", "Poop in the face: nobody can see where you are.",
+const TIPS := ["A jump costs 20% energy, a dodge 30%. Running empties it in a second!", "Grab somebody, then throw them off the upper floor.", "Poop in the face: nobody can see where you are.",
 	"A hit knocks the weapon out of your hands.", "Red circles are a warning. Run!", "Mash the buttons to wriggle free.", "Throwing somebody takes 60% of your energy.",
 	"Your attack ends your spawn protection.", "Kicks are slow, but they push far.", "Items wait on the second floor too."]
 var progress := 0.0        # 0 to 1, what is done

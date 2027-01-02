@@ -71,9 +71,17 @@ func menus() -> void:
 	app.online(); await wait(0.5); await shot("online")
 	app.lan_screen(); await wait(0.5); await shot("lan")
 	app.create_room(); await wait(0.4); await shot("create")
+	app.lan = true
+	app.cfg.public = false; app.cfg.pass = "4821"
+	app.create_room(); await wait(0.4); await shot("create_private")
+	app.lan_screen()
+	app._on_lan_found([{"ip": "1", "port": 1, "code": "A", "name": "Open room", "players": 3, "max": 20, "playing": false, "locked": false}, {"ip": "1", "port": 1, "code": "B", "name": "Friends only", "players": 2, "max": 6, "playing": false, "locked": true}])
+	await wait(0.02); await shot("lan_rooms")
+	app._ask_pass("B", true); await wait(0.3); await shot("ask_pass")
 
 func match_(arena: int, secs: float, ffa: bool, touch: bool, to_results: bool) -> void:
 	app.lan = true
+	if "private" in OS.get_cmdline_user_args(): app.cfg.merge({"public": false, "pass": "4821"}, true)
 	app.cfg.merge({"arena": arena, "size_a": 10, "size_b": 10, "ffa": ffa, "bots": true, "difficulty": 1, "name": "Test room"}, true)
 	Net.player_name = "Tester"
 	print("host: ", error_string(Net.host(7790 + arena, 19, 1, true)))

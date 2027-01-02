@@ -314,8 +314,23 @@ func _menus() -> void:
 		for b: Button in app.root.find_children("*", "Button", true, false):
 			if (b.text == what or b.name == what or (b.has_node("pair") and b.get_node("pair/words").text == what)) and not b.is_queued_for_deletion(): b.pressed.emit(); return
 		ok(false, "no button " + what)
+	# The name on the home screen leads to where it can be changed.
+	Settings.data.name = "Before"
+	app.home()
+	press.call("Before")
+	await get_tree().process_frame
+	var n_: LineEdit = app.root.find_child("Name", true, false)
+	ok(app.screen == "characters" and n_ and n_.text == "Before" and n_.has_focus(), "the name can be typed at once")
+	n_.text = "  Juan  "; n_.text_changed.emit(n_.text)
+	ok(Settings.data.name == "Juan", "the new name is taken")
+	n_.text = "  "; n_.text_changed.emit(n_.text); n_.release_focus()
+	ok(Settings.data.name == "Juan" and n_.text == "Juan", "an empty name is not")
+	app.back()
+	press.call("Juan")
+	app.settings()
+	ok((app.root.find_child("Name", true, false) as LineEdit).text == "Juan", "the settings know it too")
 	var member := func(i: int) -> Dictionary: return {"peer": i, "name": "Long Name %02d" % i, "chr": Avatar.random(), "team": i % 2, "ready": i % 3 == 0}
-	var room := {"code": "ABCDE", "host": 1, "me": 1, "members": range(1, 21).map(member), "cfg": {"name": "Twenty-four letters here", "public": true, "ffa": false, "elimination": true, "bots": true, "best_of": 3, "arena": 4, "size_a": 10, "size_b": 10, "ffa_size": 20, "difficulty": 2}}
+	var room := {"code": "ABCDE", "host": 1, "me": 1, "members": range(1, 21).map(member), "cfg": {"name": "Twenty-four letters here", "public": false, "pass": "ABCD1234", "ffa": false, "elimination": true, "bots": true, "best_of": 3, "arena": 4, "size_a": 10, "size_b": 10, "ffa_size": 20, "difficulty": 2}}
 	var screens := {"home": app.home, "how to": app.how_to, "settings": app.settings, "character": app.characters, "lan": app.lan_screen, "create": func(): app.lan = true; app.create_room(),
 		"create online": func(): app.lan = false; app._config_screen("ROOM SETTINGS", "SAVE", func(): pass), "lobby": func(): Net.room = room; app.lobby(), "lobby guest": func(): Net.room = room.merged({"me": 2}, true); app.lobby(), "lobby ffa": func(): room.cfg.ffa = true; Net.room = room; app.lobby()}
 	for h in [300, 520, 720, 1000, 1440, 2160]:
@@ -344,9 +359,29 @@ func _menus() -> void:
 	Net.room = {}
 	app.lan = false
 	app._config_screen("X", "SAVE", func(): pass)
-	for t in [["Royal Rumble", "ffa", true], ["Teams", "ffa", false], ["3v3", "size_a", 3], ["Best of 5", "best_of", 5], ["Out for good", "elimination", true], ["Hard", "difficulty", 2], ["Off", "bots", false], ["Easy", "bots", true], ["Arena3", "arena", 3], ["With the code", "public", false], ["Everyone", "public", true]]:
+	for t in [["Royal Rumble", "ffa", true], ["Teams", "ffa", false], ["3v3", "size_a", 3], ["Best of 5", "best_of", 5], ["Out for good", "elimination", true], ["Hard", "difficulty", 2], ["Off", "bots", false], ["Easy", "bots", true], ["Arena3", "arena", 3], ["Private", "public", false], ["Public", "public", true]]:
 		press.call(t[0])
 		ok(app.cfg[t[1]] == t[2], "%s sets %s to %s" % [t[0], t[1], app.cfg[t[1]]])
+	var saved := [0]
+	app.cfg.pass = ""
+	app._config_screen("X", "SAVE", func(): saved[0] += 1)
+	press.call("Private")
+	var word: LineEdit = app.root.find_child("Passcode", true, false)
+	ok(word.is_visible_in_tree() and word.text.length() == 4 and app.cfg.pass == word.text, "a private room gets a passcode: " + word.text)
+	word.text = "a-1"; word.text_changed.emit(word.text); press.call("SAVE")
+	ok(saved[0] == 0, "one that is too short is refused")
+	word.text = "abc 12"; word.text_changed.emit(word.text); press.call("SAVE")
+	ok(saved[0] == 1 and app.cfg.pass == "ABC12", "a good one is taken: " + app.cfg.pass)
+	press.call("Public")
+	ok(not word.is_visible_in_tree(), "a public room has none")
+	for c in [[{"public": false, "pass": "llama7"}, "LLAMA7"], [{"public": true, "pass": "llama7"}, ""]]: ok(RoomServer.clean_config(c[0]).pass == c[1], "the server keeps %s" % c[1])
+	ok(RoomServer.clean_config({"public": false, "pass": [1]}).pass.length() == 4, "a private room is never without one")
+	app.screen = "online"
+	app._ask_pass("ABCDE", true)
+	await get_tree().process_frame
+	ok(get_viewport().get_visible_rect().encloses((app.root.get_node("ask").get_child(0).get_child(0) as Control).get_global_rect()), "the question fits")
+	app.back()
+	ok(not app.root.has_node("ask") and app.screen == "online", "back closes the question only")
 	app.characters()
 	press.call("Female")
 	var hair := Avatar.pick(Settings.data.avatar, Avatar.HAIR)

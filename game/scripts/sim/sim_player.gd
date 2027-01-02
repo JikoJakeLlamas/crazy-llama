@@ -110,7 +110,8 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 	if control:
 		if state == St.NORMAL and mv.length() > 0.1:
 			yaw = atan2(mv.x, mv.y)
-		if press & Defs.B_DODGE and state == St.NORMAL and cd_dodge <= 0.0 and can_dodge:
+		if press & Defs.B_DODGE and state == St.NORMAL and cd_dodge <= 0.0 and can_dodge and energy >= b.dodge_energy:
+			energy -= b.dodge_energy
 			state = St.DODGE
 			state_t = b.dodge_time
 			cd_dodge = b.dodge_cooldown

@@ -17,6 +17,8 @@ var in_room := false
 var started_at := 0.0
 var worst := 0.0
 var err := ""
+var locked := 0           # times this player was asked for the passcode
+var saw_name := false     # the player "join" has changed its name in the room, and this one saw it
 var finder: LanFinder
 
 func _ready() -> void:
@@ -35,9 +37,13 @@ func _ready() -> void:
 		return
 	Net.connected.connect(func():
 		if not in_room:
-			if role == "create": Net.request(Net.C2S.CREATE, {"name": "Test <b>room", "size_a": 10, "size_b": 10, "arena": 0, "public": false, "best_of": 3, "size_x": [1], "difficulty": "x"})
+			if role == "create": Net.request(Net.C2S.CREATE, {"name": "Test <b>room", "size_a": 10, "size_b": 10, "arena": 0, "public": false, "pass": " llama-7 ", "best_of": 3, "size_x": [1], "difficulty": "x"})
 			else: _try_join())
 	Net.failed.connect(func(m): err += m + "; "; print(role, " error: ", m))
+	Net.room_locked.connect(func(code, wrong):
+		locked += 1
+		if wrong != (locked == 2): err += "asked wrongly; "
+		Net.request(Net.C2S.JOIN, {"code": code, "pass": "LLAMA8" if locked == 1 else "llama7"}))
 	Net.room_updated.connect(_room)
 	Net.match_started.connect(func(d):
 		matches += 1
@@ -91,7 +97,9 @@ func _room(r: Dictionary) -> void:
 			f.store_string(r.code)
 			f.close()
 		else: Net.request(Net.C2S.SET, {"ready": true, "team": 99, "chr": -5})
-	if role == "create" and not r.playing and matches == 0 and r.members.size() == 3 and r.members.filter(func(m): return m.ready).size() == 2:
+		if role == "join": Net.request(Net.C2S.SET, {"name": " <New> name that is too long"})
+	if r.members.any(func(m): return m.name == "New name that"): saw_name = true
+	if role == "create" and not r.playing and matches == 0 and r.members.size() == 3 and saw_name and r.members.filter(func(m): return m.ready).size() == 2:
 		Net.request(Net.C2S.START)
 
 func _snap(shared: PackedByteArray, own: PackedByteArray) -> void:
@@ -121,7 +129,7 @@ func _finish() -> void:
 	set_physics_process(false)
 	var live := t - started_at
 	print("%s: room %s, slot %d, matches %d, %.1f snapshots/s, %.1f KB/s, events %d, corrections %d, worst error %.2f m, errors [%s]" % [role, in_room, slot, matches, snaps / live, bytes / 1024.0 / live, evs, pred.corrections if pred else -1, worst, err])
-	var good := in_room and matches == (2 if role == "drop" else 1) and snaps > 40 and evs > 10
+	var good := in_room and saw_name and err == "" and locked == (0 if role == "create" else 2) and matches == (2 if role == "drop" else 1) and snaps > 40 and evs > 10
 	print("%s: %s" % [role, "PASS" if good else "FAIL"])
 	Net.close()
 	get_tree().quit(0 if good else 1)

@@ -36,14 +36,14 @@ func _process(dt: float) -> void:
 		if hosting and text == ASK and Net.server:
 			for code in Net.server.rooms:
 				var r: RoomServer.Room = Net.server.rooms[code]
-				var info := {"name": r.cfg.name, "code": code, "players": r.members.size(), "max": RoomServer.capacity(r), "arena": r.cfg.arena, "playing": r.sim != null, "v": Defs.VERSION, "port": Net.PORT}
+				var info := {"name": r.cfg.name, "code": code, "players": r.members.size(), "max": RoomServer.capacity(r), "arena": r.cfg.arena, "playing": r.sim != null, "locked": not r.cfg.public, "v": Defs.VERSION, "port": Net.PORT}
 				_udp.set_dest_address(ip, _udp.get_packet_port())
 				_udp.put_packet((ANSWER + JSON.stringify(info)).to_utf8_buffer())
 		elif not hosting and text.begins_with(ANSWER) and text.length() < 600:
 			var d: Variant = JSON.parse_string(text.substr(ANSWER.length()))
 			if d is Dictionary and d.get("v") == Defs.VERSION and d.get("code") is String:
 				_rooms[ip] = {"ip": ip, "seen": Time.get_ticks_msec(), "name": RoomServer.clean_text(d.get("name"), 24, "Room"), "code": d.code.left(5),
-					"players": int(d.get("players", 0)), "max": int(d.get("max", 0)), "arena": clampi(int(d.get("arena", 0)), 0, 4), "playing": d.get("playing") == true, "port": clampi(int(d.get("port", Net.PORT)), 1, 65535)}
+					"players": int(d.get("players", 0)), "max": int(d.get("max", 0)), "arena": clampi(int(d.get("arena", 0)), 0, 4), "playing": d.get("playing") == true, "locked": d.get("locked") == true, "port": clampi(int(d.get("port", Net.PORT)), 1, 65535)}
 				_publish()
 	if hosting: return
 	_wait -= dt

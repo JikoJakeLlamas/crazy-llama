@@ -185,7 +185,7 @@ func _fight(sim: MatchSim, p: SimPlayer) -> int:
 	if d > 8.0: return 0
 	next_attack = sim.time + rng.randf_range(0.12, 0.3)
 	# Dodge or hop away from someone winding up.
-	if e.state == St.ATTACK and d < 2.0 and p.cd_dodge <= 0.0 and rng.randf() < sim.bal.bot_dodge_chance[skill]: return Defs.B_DODGE
+	if e.state == St.ATTACK and d < 2.0 and p.cd_dodge <= 0.0 and p.energy >= sim.bal.dodge_energy and rng.randf() < sim.bal.bot_dodge_chance[skill]: return Defs.B_DODGE
 	if rng.randf() > sim.bal.bot_attack_chance[skill]: return 0
 	var level := absf(to.y) < 1.0
 	if p.holding >= 0:
