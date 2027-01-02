@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 TARGET="${1:?Usage: deploy/deploy-server.sh USER@SERVER_IP [DOMAIN]}"
 DOMAIN="${2:-}"
-GODOT="${GODOT:-tools/godot/Godot.app/Contents/MacOS/Godot}"
+GODOT="${GODOT:-./tools/godot/Godot.app/Contents/MacOS/Godot}"
 UPLOAD=build/upload
 case "$DOMAIN" in *[!A-Za-z0-9.-]*) echo "Not a domain name: $DOMAIN"; exit 1 ;; esac
 
@@ -16,11 +16,8 @@ mkdir -p "$UPLOAD"
 [ -f "$UPLOAD/server.pck" ] || { echo "Server export failed"; exit 1; }
 cp deploy/install-server.sh deploy/riot-rumble.service deploy/Caddyfile "$UPLOAD/"
 if [ -n "$DOMAIN" ]; then
-	mkdir "$UPLOAD/web"
-	"$GODOT" --headless --path game --export-release Web "../$UPLOAD/web/index.html"
-	[ -f "$UPLOAD/web/index.pck" ] || { echo "Website export failed"; exit 1; }
-	# A browser downloads the small copies.
-	gzip -9k "$UPLOAD/web/index.pck" "$UPLOAD/web/index.wasm" "$UPLOAD/web/index.js" "$UPLOAD/web/index.html"
+	GODOT="$GODOT" sh build-web.sh
+	cp -R build/web "$UPLOAD/web"
 fi
 
 REMOTE="$(ssh "$TARGET" mktemp -d)"

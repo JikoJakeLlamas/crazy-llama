@@ -20,7 +20,6 @@ var _last := 0
 
 func open(url: String) -> Error:
 	_socket.inbound_buffer_size = BUFFER
-	_socket.handshake_timeout = SILENCE
 	_last = Time.get_ticks_msec()
 	return _socket.connect_to_url(url)
 

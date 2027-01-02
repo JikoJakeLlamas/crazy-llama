@@ -8,8 +8,7 @@ DOMAIN {
 		# Browsers keep the files, but ask each time whether they changed, so updates arrive at once.
 		header Cache-Control no-cache
 		header X-Content-Type-Options nosniff
-		file_server {
-			precompressed gzip
-		}
+		encode gzip
+		file_server
 	}
 }
