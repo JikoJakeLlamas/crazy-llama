@@ -731,8 +731,8 @@ func _stick(p: TouchPad) -> void:
 	# Zooming: two fingers, the two buttons, the wheel. Never while steering, never out of bounds.
 	Settings.frozen = true
 	Settings.data.zoom = 1.0
-	var a := Vector2(w * 0.4, h * 0.5)
-	var b := Vector2(w * 0.6, h * 0.5)
+	var a := Vector2(w * 0.55, h * 0.25)
+	var b := Vector2(w * 0.75, h * 0.25)
 	finger.call(a, true, 0); finger.call(b, true, 1)
 	ok(p._stick < 0 and p._apart > 0.0, "two free fingers start zooming")
 	drag.call(b + Vector2(w * 0.05, 0), 1)
@@ -742,6 +742,7 @@ func _stick(p: TouchPad) -> void:
 	finger.call(b, false, 1); finger.call(a, false, 0)
 	ok(p._apart == 0.0 and p._free.is_empty(), "zooming ends")
 	Settings.data.zoom = 1.0
+	a = Vector2(w * 0.4, h * 0.5)
 	finger.call(a, true, 0); drag.call(a + Vector2(-70, 0) * u, 0); finger.call(b, true, 1); drag.call(b + Vector2(90, 0), 1)
 	ok(Settings.data.zoom == 1.0 and p._stick == 0, "a second finger does not zoom while running")
 	finger.call(a, false, 0); finger.call(b, false, 1)

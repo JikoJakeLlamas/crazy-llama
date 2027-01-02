@@ -321,11 +321,16 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	match e.physical_keycode:
 		KEY_J: _press |= Defs.B_PUNCH
 		KEY_K: _press |= Defs.B_KICK
-		KEY_L, KEY_E: _press |= Defs.B_GRAB
+		KEY_L, KEY_E: _press |= Defs.B_THROW if hands_full() else Defs.B_GRAB     # one key picks up and throws
 		KEY_I, KEY_F: _press |= Defs.B_THROW
 		KEY_O, KEY_G: _press |= Defs.B_DROP
 		KEY_SPACE: _press |= Defs.B_JUMP
 		KEY_Q: _press |= Defs.B_DODGE
+
+## Carrying an item or a player.
+func hands_full() -> bool:
+	var s := latest()
+	return s != null and (s.item[me] > 0 or s.hold[me] >= 0)
 
 func latest() -> Snap:
 	return snaps[-1] if not snaps.is_empty() else null

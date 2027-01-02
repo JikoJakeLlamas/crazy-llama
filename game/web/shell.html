@@ -60,7 +60,7 @@ $GODOT_HEAD_INCLUDE
 <canvas id="canvas">This browser cannot show the game.</canvas>
 <noscript>The game needs JavaScript.</noscript>
 <div id="load"><div id="bands"></div><h1><span>RIOT</span>RUMBLE</h1><div id="photo" hidden></div><h2></h2><p id="sub"></p><div id="bar"><div class="full"><i><b></b></i></div><div id="run"><div id="llama"></div></div></div><p id="word">Loading</p><div id="notice" role="alert"></div></div>
-<div id="turn"><svg viewBox="0 0 100 100" fill="none" stroke="#fff" stroke-width="5" aria-hidden="true"><g><rect x="30" y="12" width="40" height="76" rx="8"/><path d="M45 78h10" stroke-linecap="round"/></g></svg><div>Turn your phone sideways to play</div><button id="full" hidden>Full screen</button></div>
+<div id="turn"><svg viewBox="0 0 100 100" fill="none" stroke="#fff" stroke-width="5" aria-hidden="true"><g><rect x="30" y="12" width="40" height="76" rx="8"/><path d="M45 78h10" stroke-linecap="round"/></g></svg><div>Turn your phone sideways to play</div><button id="full" hidden>Full screen</button><small id="home" hidden>For full screen on an iPhone: Share, then Add to Home Screen</small></div>
 <script src="$GODOT_URL"></script>
 <script>
 const CONFIG = $GODOT_CONFIG, THREADS = $GODOT_THREADS_ENABLED;
@@ -75,6 +75,12 @@ document.addEventListener("fullscreenchange", () => { if (document.fullscreenEle
 const full = document.getElementById("full");
 full.hidden = !document.fullscreenEnabled;
 full.addEventListener("click", () => document.documentElement.requestFullscreen().catch(() => {}));
+// A phone held sideways plays in full screen. Browsers allow that only as the answer to a touch, so the next one does it.
+document.addEventListener("touchend", () => {
+	if (document.fullscreenEnabled && !document.fullscreenElement && matchMedia("(pointer: coarse) and (orientation: landscape)").matches) document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}, { capture: true, passive: true });
+// Safari on the iPhone has no full screen for pages, only for those opened from the home screen.
+document.getElementById("home").hidden = document.fullscreenEnabled || navigator.standalone === true || !/iPhone/.test(navigator.userAgent);
 
 // tools/pack-web.js puts a packed copy next to the two large files, so that any plain web host will do. An old browser takes the whole ones.
 const plainFetch = window.fetch.bind(window);

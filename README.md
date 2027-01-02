@@ -26,7 +26,7 @@ After cloning the repository, once:
 
 Builds (`build/`), Godot and signing keys are never committed, see `.gitignore`.
 
-Keyboard: WASD, J punch, K kick, L grab, I throw/use, O drop, Space jump, hold Shift to run, Q dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The player can move every button and the joystick, resize them (60–160%) and make them fainter (20–100%): Settings, or the pause button in a match. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
+Keyboard: WASD, J punch, K kick, L grab and L again to throw or use, O drop, Space jump, hold Shift to run, Q dodge. The joystick appears under your finger (or the mouse, held down) anywhere on the left half of the screen: a small push is slow, a full push is full walking speed. The RUN button switches running on and off. The player can move every button and the joystick, resize them (60–160%) and make them fainter (20–100%): Settings, or the pause button in a match. The action buttons appear on touch screens, drawn in `touch_pad.gd` with the pictures of `icons.gd`; see them all with `./shots.sh <folder> match 0 3 touch buttons size=1280x592`.
 
 Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, roundhouse, drop kick and so on). The host picks one at random, never the same twice in a row; damage, timing and reach do not change. The poses are in `rig.gd` (`_punch`, `_kick`), the number of looks in `defs.gd` (`MOVES`). See them all with `./shots.sh <folder> moves`.
 

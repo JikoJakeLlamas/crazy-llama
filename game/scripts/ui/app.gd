@@ -183,7 +183,7 @@ func home() -> void:
 	var chip := Ui.button(me.name, Ui.PANEL, characters, 18, 0, "person")
 	chip.custom_minimum_size.y = 52
 	var bar := Ui.row([chip, Ui.square("help", how_to, "click", Ui.PANEL), Ui.square("sliders", settings, "click", Ui.PANEL)], 10)
-	if Net.web and JavaScriptBridge.eval("document.fullscreenEnabled === true", true): bar.add_child(Ui.square("full", _full_screen, "click", Ui.PANEL))
+	if Net.web and JavaScriptBridge.eval("document.fullscreenEnabled === true && !matchMedia('(pointer: coarse)').matches", true): bar.add_child(Ui.square("full", _full_screen, "click", Ui.PANEL))
 	bar.name = "bar"
 	bar.size_flags_horizontal = Control.SIZE_SHRINK_END
 	bar.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -579,7 +579,7 @@ func how_to() -> void:
 		["Two floors", "Use stairs and ramps to go up. Fight on the bridges, throw things and people down, but remember that they can come back up."],
 		["Hazards", "A red circle or shaking machine is a warning. Hammers, lava, falling ice, boulders, swings and steam hurt 5 to 15. Losing to a hazard gives nobody a point, unless an opponent just pushed you."]],
 		[["On a phone", "Left thumb: move. Right thumb: PUNCH (%d damage, quick), KICK (%d, slow, big push), GRAB, DODGE, JUMP and RUN (tap it on and off). The buttons change with what you are carrying." % [b.punch_damage, b.kick_damage]],
-		["On a computer", "WASD to move. J punch, K kick, L grab, I throw or use, O drop, Space to jump, hold Shift to run, Q to dodge."],
+		["On a computer", "WASD to move. J punch, K kick, L to grab, L again to throw or use, O drop, Space to jump, hold Shift to run, Q to dodge."],
 		["Grab and throw", "GRAB picks up items and opponents. While carrying you can only move, throw or drop. A thrown opponent takes %d to %d damage, more when they fall from upstairs. If someone lifts you, mash the buttons to wriggle free. A hit from an opponent knocks the weapon out of your hands. Back on your feet, nobody can grab you for %d seconds." % [b.throw_player_damage_min, b.throw_player_damage_max, b.regrab_immunity]],
 		["Energy", "The blue bar below your health. Running empties it in %s seconds, a jump takes %d%%. Throwing an opponent takes %d%%, and you need that much to lift one. It fills up again in %d seconds while you are not running." % [String.num(b.run_time, 1).trim_suffix(".0"), roundi(b.jump_energy * 100), roundi(b.throw_player_energy * 100), b.energy_regen_time]],
 		["Playing on local Wi-Fi", "Turn on one phone's hotspot or join the same router, open Local Wi-Fi, and let one player create the room. The full guide is on that screen."]]]

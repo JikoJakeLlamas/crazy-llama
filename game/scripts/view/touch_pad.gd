@@ -10,7 +10,8 @@ const DEAD := 10.0      # so far the stick does nothing
 const SLOWEST := 0.45   # a small push walks, a full push runs
 const PRESS := 0.32     # seconds a button shows that it was pressed
 ## Where everything is unless the player moved it: from the left edge, or from the right one if below 0; from the bottom; radius.
-## One big button under the thumb, the others on an arc around it. An item in the hands changes what the first four do.
+## One big button under the thumb, the others on an arc around it. An item in the hands changes what the first four do; GRAB always
+## becomes the button that throws or uses it.
 const PLACES := {"punch": [-134.0, -130.0, 78.0], "kick": [-294.0, -102.0, 52.0], "grab": [-262.0, -228.0, 52.0], "dodge": [-146.0, -292.0, 52.0],
 	"jump": [-406.0, -170.0, 52.0], "run": [-370.0, -282.0, 52.0], "stick": [170.0, -160.0, REACH + 14.0]}
 const SMALLEST := 0.6
@@ -26,6 +27,7 @@ const ART := {
 	"pad_ring": "<circle cx='50' cy='50' r='46.500' fill='none' stroke='#fff' stroke-width='1.5'/>",
 	"pad_glow": "<defs><radialGradient id='g' cx='50' cy='50' r='50' gradientUnits='userSpaceOnUse'><stop offset='.68' stop-color='#fff' stop-opacity='.6'/><stop offset='.82' stop-color='#fff' stop-opacity='.2'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></radialGradient></defs><circle cx='50' cy='50' r='50' fill='url(#g)'/>",
 }
+const CORNER := 230.0    # the pause and zoom buttons, top left: no joystick there
 const MOUSE := 1000     # takes the place of a finger number
 var game: GameView
 var _stick := -1
@@ -97,8 +99,15 @@ func stick_vector() -> Vector2:
 	if way.length() < DEAD: return Vector2.ZERO
 	return way.normalized() * remap(minf(way.length(), REACH), DEAD, REACH, SLOWEST, 1.0)
 
+func _is_left(at: Vector2) -> bool:
+	return at.x < size.x * 0.5
+
+## iPhones number their fingers with any whole number, also below 0, which here means "no finger".
+static func _number(index: int) -> int:
+	return index & 0x7fffffff
+
 func _grab(id: int, at: Vector2) -> void:
-	if _stick >= 0 or at.x >= size.x * 0.5 or at.y < size.y * TOP: return
+	if _stick >= 0 or not _is_left(at) or (at.y < size.y * TOP and at.x < _safe().position.x + CORNER): return
 	_stick = id
 	_origin = at
 	_finger = at
@@ -113,13 +122,11 @@ func _drag(at: Vector2) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: _stick = -1; _free.clear(); _apart = 0.0
 
-## Two free fingers zoom, unless the first one is already steering.
-func _pinch(id: int, at: Vector2) -> bool:
+## Two free fingers on the right half zoom, unless another one is steering. The left half is for the joystick alone.
+func _pinch(id: int, at: Vector2) -> void:
 	_free[id] = at
-	if _free.size() != 2 or (_stick >= 0 and stick_vector() != Vector2.ZERO): return false
+	if _free.size() != 2 or _stick >= 0: return
 	_apart = maxf(1.0, _free.values()[0].distance_to(_free.values()[1]))
-	_stick = -1
-	return true
 
 func _tap_zoom(at: Vector2) -> bool:
 	for z in _zooms:
@@ -163,15 +170,15 @@ func _refresh() -> void:
 	const PURPLE := Color(0.72, 0.5, 1.0)
 	const GREY := Color(0.72, 0.74, 0.84)
 	var set_: Array = [["PUNCH", 1, RED], ["KICK", 2, ORANGE], ["GRAB", 4, BLUE], ["DODGE", 64, PURPLE]]
-	if holding: set_ = [["THROW", 8, RED], ["DROP", 16, GREY], null, null]
+	if holding: set_ = [null, ["DROP", 16, GREY], ["THROW", 8, RED], null]
 	elif item > 0:
 		var d := Defs.item(item)
 		match d.kind:
 			ItemDef.Kind.MELEE: set_ = [["SMASH" if item != 18 else "PUNCH", 1, RED], ["KICK", 2, ORANGE] if item == 18 else null, ["THROW", 8, BLUE], ["DROP", 16, GREY]]
-			ItemDef.Kind.CONSUME: set_ = [["USE", 8, GREEN], ["DROP", 16, GREY], null, ["DODGE", 64, PURPLE]]
-			ItemDef.Kind.LAUNCHER: set_ = [["FIRE", 8, RED], ["DROP", 16, GREY], null, null]
-			ItemDef.Kind.TEAM_HEAL: set_ = [["HEAL", 8, GREEN], ["DROP", 16, GREY], null, ["DODGE", 64, PURPLE]]
-			_: set_ = [["THROW", 8, RED], ["DROP", 16, GREY], null, null if d.heavy else ["DODGE", 64, PURPLE]]
+			ItemDef.Kind.CONSUME: set_ = [null, ["DROP", 16, GREY], ["USE", 8, GREEN], ["DODGE", 64, PURPLE]]
+			ItemDef.Kind.LAUNCHER: set_ = [null, ["DROP", 16, GREY], ["FIRE", 8, RED], null]
+			ItemDef.Kind.TEAM_HEAL: set_ = [null, ["DROP", 16, GREY], ["HEAL", 8, GREEN], ["DODGE", 64, PURPLE]]
+			_: set_ = [null, ["DROP", 16, GREY], ["THROW", 8, RED], null if d.heavy else ["DODGE", 64, PURPLE]]
 	var r := _safe()
 	_zooms = [["minus", 1.12, r.position + Vector2(130, 50)], ["plus", 1.0 / 1.12, r.position + Vector2(190, 50)]]
 	if not game: _zooms = []
@@ -196,29 +203,30 @@ func _button_at(at: Vector2) -> Array:
 
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and not e.pressed:
-		_free.erase(e.index)
+		_free.erase(_number(e.index))
 		if _free.size() < 2: _apart = 0.0
 	# Letting go always counts, also when a menu has just covered the game.
-	if e is InputEventScreenTouch and not e.pressed and e.index == _stick: _stick = -1
+	if e is InputEventScreenTouch and not e.pressed and _number(e.index) == _stick: _stick = -1
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed and _stick == MOUSE: _stick = -1
 	if not game or not is_visible_in_tree(): return
 	if e is InputEventScreenTouch:
 		touch = true
 		if e.pressed:
-			if _tap_zoom(e.position) or e.position.y < size.y * TOP: return
+			if _tap_zoom(e.position) or (e.position.y < size.y * TOP and not _is_left(e.position)): return
 			var b := _button_at(e.position)
 			if b:
 				_flash[b[1]] = PRESS
 				if b[1] == Defs.B_RUN: running = not running and not game.pred.me.tired; _still = 0.0
 				else: _press |= b[1]
 				return
-			if not _pinch(e.index, e.position): _grab(e.index, e.position)
-	elif e is InputEventScreenDrag and _apart > 0.0 and _free.has(e.index):
-		_free[e.index] = e.position
+			if _is_left(e.position): _grab(_number(e.index), e.position)
+			else: _pinch(_number(e.index), e.position)
+	elif e is InputEventScreenDrag and _apart > 0.0 and _free.has(_number(e.index)):
+		_free[_number(e.index)] = e.position
 		var now := maxf(1.0, _free.values()[0].distance_to(_free.values()[1]))
 		game.zoom_by(_apart / now)
 		_apart = now
-	elif e is InputEventScreenDrag and e.index == _stick: _drag(e.position)
+	elif e is InputEventScreenDrag and _number(e.index) == _stick: _drag(e.position)
 	elif e is InputEventMouseMotion and _stick == MOUSE: _drag(e.position)
 
 ## The mouse leads the joystick too, unless a button or menu took the click. Touches also arrive
@@ -252,8 +260,8 @@ func _draw() -> void:
 		var full: bool = Settings.data.zoom >= GameView.ZOOM_MAX if z[1] > 1.0 else Settings.data.zoom <= GameView.ZOOM_MIN
 		_put(z[0], Rect2(z[2] - Vector2(12, 12), Vector2(24, 24)), Color(1, 1, 1, 0.35 if full else 1.0))
 	if not touch:
-		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
-		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
+		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab, then throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
+		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab, then throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
 		return
 	for b in _buttons: _seen = b[6]; _draw_button(b, b[7] == "punch")
 	for b in _buttons: _seen = b[6]; _label(b, b[7] == "punch")
