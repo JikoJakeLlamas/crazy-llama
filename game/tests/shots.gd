@@ -107,6 +107,10 @@ func match_(arena: int, secs: float, ffa: bool, touch: bool, to_results: bool) -
 	sim.phase_t = minf(sim.phase_t, 0.3)
 	await wait(0.6)
 	if "effects" in OS.get_cmdline_user_args(): await effects(g)
+	if "bomb" in OS.get_cmdline_user_args(): await bomb(g)
+	if "sand" in OS.get_cmdline_user_args(): await sand(g, sim)
+	if "lava" in OS.get_cmdline_user_args(): await lava(g, sim)
+	if "ice" in OS.get_cmdline_user_args(): await ice(g, sim)
 	if "bars" in OS.get_cmdline_user_args(): await bars(g, sim)
 	if "buttons" in OS.get_cmdline_user_args(): await buttons(g, sim)
 	frames = 0; spent = 0.0; slowest = 0.0
@@ -155,7 +159,7 @@ func bars(g: GameView, sim: MatchSim) -> void:
 func effects(g: GameView) -> void:
 	var right := Vector3(GameView.CAM_DIR.z, 0, -GameView.CAM_DIR.x).normalized()
 	var down := Vector3(GameView.CAM_DIR.x, 0, GameView.CAM_DIR.z).normalized()
-	for k in 3:
+	for k in CrazyLlamaVFX.EFFECTS.size() / 6:
 		g.fx.pack.clear_all()
 		for i in 6:
 			var id := CrazyLlamaVFX.EFFECTS[k * 6 + i]
@@ -165,6 +169,128 @@ func effects(g: GameView) -> void:
 		await wait(0.13)
 		await shot("effects%d" % k)
 		await wait(0.5)
+
+## One explosion, one stink bomb, one tornado and a rocket from the first moment to the last.
+func bomb(g: GameView) -> void:
+	var right := Vector3(GameView.CAM_DIR.z, 0, -GameView.CAM_DIR.x).normalized()
+	var at := g.shown[g.me]
+	var zoom: float = Settings.data.zoom
+	Settings.data.zoom = 0.6
+	await wait(0.4)
+	g._explosion(3, at + right * -2.5)
+	g._explosion(17, at + right * 1.5)
+	g._explosion(15, at + right * 4.5)
+	var t := 0.0
+	for k in 6:
+		var to: float = [0.05, 0.16, 0.34, 0.65, 1.1, 1.7][k]
+		while t < to:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			g._show("rocket_trail", at + Vector3(0, 1, 0) + right * (t * 7.0 - 5.0) + Vector3(-3, 0, -3), right)
+		await shot("bomb%d" % k)
+	Settings.data.zoom = zoom
+	g.fx.pack.clear_all()
+	await wait(0.3)
+	var screen := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(screen, true)
+	for busy in [false, true]:
+		if busy: for k in 4: g._explosion(3, g.shown[g.me] + right * (k * 2.5 - 3.7))
+		var gpu := 0.0
+		var cpu := 0.0
+		for i in 20:
+			await get_tree().process_frame
+			gpu += RenderingServer.viewport_get_measured_render_time_gpu(screen) / 20.0
+			cpu += (RenderingServer.viewport_get_measured_render_time_cpu(screen) + RenderingServer.get_frame_setup_time_cpu()) / 20.0
+		print("%s: graphics card %.1f ms, drawing calls %.1f ms, %d parts" % ["four explosions" if busy else "nothing going on", gpu, cpu, g.fx.pack.active.size()])
+
+## What one picture takes, in the middle of 60.
+func cost() -> float:
+	var screen := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(screen, true)
+	var all := []
+	for i in 75:
+		await get_tree().process_frame
+		if i >= 15: all.append(RenderingServer.viewport_get_measured_render_time_gpu(screen))
+	all.sort()
+	return all[30]
+
+## The hole in the ice: somebody falls in, swims, freezes and bursts; then the same for me; then the floor from near by.
+func ice(g: GameView, sim: MatchSim) -> void:
+	var mid := Vector3(sim.arena.lake.x, 0.06, sim.arena.lake.y)
+	var me := sim.players[g.me]
+	var still := func() -> void:
+		for p in sim.players:
+			if p.bot: p.bot.next_think = 9999.0; p.bot.path.clear(); p.bot.mode = BotBrain.Mode.WANDER
+			if p != me: p.pos = Vector3(8 + p.slot * 2.2, 0.06, 51); p.vel = Vector3.ZERO
+	still.call()
+	var stay := func() -> void: me.reset_life(); me.pos = mid + Vector3(1.6, 0, 7.4); me.state = SimPlayer.St.STUN; me.state_t = 9.0
+	stay.call()
+	await wait(0.7)
+	await shot("ice_0")
+	print("ice: graphics card %.1f ms" % await cost())
+	Settings.data.zoom = 0.6
+	var v := sim.players[1 if g.me != 1 else 2]
+	v.reset_life(); v.pos = mid + Vector3(0.2, 1.2, 3.6); v.on_floor = false
+	if v.bot: v.bot.rng.seed = 1; v.peer = 99       # nobody moves it
+	for k in 9:
+		await wait([0.28, 0.25, 0.4, 0.4, 0.25, 0.3, 0.8, 0.55, 0.15][k])
+		await shot("ice_%d" % (k + 1))
+		stay.call()
+	me.reset_life(); me.pos = mid + Vector3(3.0, 1.0, 1.0); me.on_floor = false; me.vel = Vector3.ZERO
+	Settings.data.zoom = 0.8
+	for k in 7:
+		await wait([0.35, 0.3, 0.4, 0.4, 0.35, 0.6, 0.8][k])
+		await shot("ice_me%d" % k)
+
+## Beside the lava, and somebody in it. In the factory: beside a steam vent.
+func lava(g: GameView, sim: MatchSim) -> void:
+	var me := sim.players[g.me]
+	var other := sim.players[1 if g.me != 1 else 2]
+	var factory := sim.arena.index == 0
+	for k in 12 if factory else 6:
+		me.reset_life(); me.pos = Vector3(20.5, 0, 50) if factory else Vector3(25.2, 0, 24.5); me.state = SimPlayer.St.STUN; me.state_t = 1.0
+		if k % 3 == 1 and not factory: other.reset_life(); other.protect = 0.0; other.pos = Vector3(29, 0.2, 23.5); other.state = SimPlayer.St.STUN; other.state_t = 0.5
+		await wait(0.45)
+		await shot("lava%d" % k)
+	if factory: return
+	var screen := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(screen, true)
+	# In turns, so that whatever else the computer does hits both alike.
+	var gpu := [0.0, 0.0]
+	for turn in 6:
+		g.view.without_smoke = turn % 2 == 1
+		for i in 45:
+			me.pos = Vector3(25.2, 0, 24.5); me.state = SimPlayer.St.STUN; me.state_t = 1.0
+			await get_tree().process_frame
+			if i >= 15: gpu[turn % 2] += RenderingServer.viewport_get_measured_render_time_gpu(screen) / 90.0
+	print("lava: graphics card %.1f ms, without smoke and drops %.1f ms" % gpu)
+
+## People at the edge of the quicksand, in it, and going down.
+func sand(g: GameView, sim: MatchSim) -> void:
+	var mid := Vector3(sim.arena.pit.x, 0, sim.arena.pit.y)
+	var me := sim.players[g.me]
+	var still := func() -> void:
+		for p in sim.players:
+			if p == me or p.slot > 7: p.pos = Vector3(40 + p.slot, 0, 30) if p != me else mid + Vector3(4.3, 0, 2.6)
+	for p in sim.players:
+		p.reset_life(); p.bot.next_think = 999.0 if p.bot else 0.0
+	still.call()
+	Settings.data.zoom = 0.6
+	var zoom := 1.0
+	for k in 5:
+		var p := sim.players[k + 1 if k + 1 != g.me else 7]
+		p.pos = mid + [Vector3(0.9, 0, 0.5), Vector3(-1.1, 0, -0.5), Vector3(-3.4, 0, 0.8), Vector3(1.8, 0, -3.2), Vector3(-1.5, 0, 3.6)][k]
+		if k > 1: p.state = SimPlayer.St.STUN; p.state_t = 9.0
+	for k in 7:
+		me.reset_life()
+		me.pos = mid + Vector3(3.0, 0, 2.2)
+		me.state = SimPlayer.St.STUN; me.state_t = 1.0
+		await wait(0.42)
+		await shot("sand%d" % k)
+	me.pos = mid + Vector3(0.5, 0, 0.3)
+	await wait(0.9)
+	await shot("sand_me")
+	Settings.data.zoom = zoom
 
 func _process(dt: float) -> void:
 	frames += 1
@@ -290,6 +416,10 @@ func world() -> void:
 		cam.look_at_from_position(Vector3(30, 72, 74), Vector3(30, 0, 33))
 		await wait(0.2)
 		await shot("w%d_all" % i)
+		# Cut to 400 x 240 this is the picture in the menu, ui/arena_N.webp.
+		cam.look_at_from_position(Vector3(45, 55, 74), Vector3(30.5, 0, 33.5))
+		await wait(0.1)
+		await shot("w%d_menu" % i)
 		for k in 4:
 			var at: Vector3 = spots[i][k]
 			at.y = v.arena.floor_at(at.x, at.z, at.y + 0.3, 0.0)

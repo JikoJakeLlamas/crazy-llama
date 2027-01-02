@@ -4,11 +4,12 @@ extends RefCounted
 ## Clients send button requests; everything that matters is decided here.
 
 enum Phase { COUNTDOWN, PLAY, OVERTIME, ROUND_END, MATCH_END }
-enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP, TIRED, DISARM }
+enum Ev { HIT, KO, RESPAWN, SPAWN, GONE, PICKUP, DROP, THROW, SWING, EXPLODE, HEAL, BOUNCE, STATUS, PHASE, SCORE, GRAB, RELEASE, USE, LAND, BREAK, IMMUNE, HAZARD, JUMP, TIRED, DISARM, SINK }
 const DT := 1.0 / 30.0
 const St := SimPlayer.St
 const K := ItemDef.Kind
 const E := ItemDef.Effect
+const OUT_OF_REACH := [St.DEAD, St.HELD, St.SINK, St.SWIM]
 
 class Pickup:
 	var id := 0
@@ -239,7 +240,8 @@ func _timers(p: SimPlayer) -> void:
 	if p.holding >= 0:
 		var v := players[p.holding]
 		v.hold_t -= DT
-		if v.hold_t <= 0.0: _release(p)
+		v.held_for += DT
+		if v.hold_t <= 0.0 and v.held_for >= bal.hold_player_min: _release(p)
 
 func _speed(p: SimPlayer) -> float:
 	var m := 1.0
@@ -253,10 +255,10 @@ func _speed(p: SimPlayer) -> float:
 func _separate() -> void:
 	for i in players.size():
 		var a := players[i]
-		if a.state == St.DEAD or a.state == St.HELD: continue
+		if a.state in OUT_OF_REACH: continue
 		for j in range(i + 1, players.size()):
 			var b := players[j]
-			if b.state == St.DEAD or b.state == St.HELD: continue
+			if b.state in OUT_OF_REACH: continue
 			var dx := b.pos.x - a.pos.x
 			if dx > 0.7 or dx < -0.7: continue
 			var dz := b.pos.z - a.pos.z
@@ -321,7 +323,7 @@ func _assist(p: SimPlayer, dist: float, min_dot: float) -> void:
 	if p.poop_t > 0.0: return     # no aiming help for the blind
 	var best := INF
 	for e in players:
-		if e.team == p.team or e.state == St.DEAD or e.state == St.HELD: continue
+		if e.team == p.team or e.state in OUT_OF_REACH: continue
 		var to := e.pos - p.pos
 		if absf(to.y) > 3.5: continue
 		to.y = 0.0
@@ -344,7 +346,7 @@ func _step_attack(p: SimPlayer) -> void:
 	var reach: float = [0.0, bal.punch_range, bal.kick_range, bal.melee_item_range][p.atk]
 	var targets: Array[SimPlayer] = []
 	for e in players:
-		if e.team == p.team or e.state == St.DEAD or e.state == St.HELD: continue
+		if e.team == p.team or e.state in OUT_OF_REACH: continue
 		var to := e.pos - p.pos
 		if absf(to.y) > 1.1: continue
 		to.y = 0.0
@@ -397,6 +399,7 @@ func _grab(p: SimPlayer) -> void:
 		foe.state_t = 0.0
 		foe.held_by = p.slot
 		foe.hold_t = bal.hold_player_max
+		foe.held_for = 0.0
 		if foe.item > 0: _drop_item(foe)
 		if foe.holding >= 0: _release(foe)
 		p.holding = foe.slot
@@ -459,6 +462,12 @@ func _launch(v: SimPlayer, flat: Vector3, up: float, dist: float) -> void:
 	v.thrown_by = -1
 
 func _land(p: SimPlayer) -> void:
+	if arena.surface_at(p.pos) == Arena.Surf.WATER:
+		# The water is soft. What it does next is bad enough.
+		p.state = St.SWIM
+		p.state_t = bal.swim_time
+		p.thrown_by = -1
+		return
 	p.state = St.GETUP
 	p.state_t = bal.getup_time
 	p.cc_immune = bal.cc_immunity + bal.getup_time
@@ -588,14 +597,15 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 	v.hp -= dmg
 	emit([Ev.HIT, by, v.slot, dmg, kind, v.pos])
 	if by >= 0 and by != v.slot and v.item > 0 and not covered and Defs.item(v.item).is_weapon() and rng.randf() < bal.disarm_chance: _disarm(v, by, knock)
-	if v.holding >= 0: _release(v)
+	# Friends can knock somebody free, but not in the first seconds. Whatever takes the carrier off the feet always does.
+	if v.holding >= 0 and (v.hp <= 0 or players[v.holding].held_for >= bal.hold_player_min): _release(v)
 	if v.hp <= 0:
-		_knock_out(v)
+		_knock_out(v, by < 0)
 		return true
 	if effect == E.POOP:
 		v.poop_t = secs
 		emit([Ev.STATUS, v.slot, effect])
-	if v.state == St.HELD: return true
+	if v.state in OUT_OF_REACH: return true
 	match effect:
 		E.SLOW: v.slow_t = secs
 		E.DIZZY: v.dizzy_t = secs; emit([Ev.STATUS, v.slot, effect])
@@ -605,6 +615,7 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 		return true
 	match effect:
 		E.STUN, E.FREEZE, E.SLIP:
+			if v.holding >= 0: _release(v)
 			v.state = {E.STUN: St.STUN, E.FREEZE: St.FREEZE, E.SLIP: St.SLIP}[effect]
 			v.state_t = secs
 			v.cc_immune = secs + bal.cc_immunity
@@ -629,7 +640,8 @@ func _hurt(v: SimPlayer, by: int, dmg: int, knock: Vector3, effect: int, secs: f
 			v.state_t = secs if effect == E.NONE else bal.flinch_time      # poop lasts for seconds, but it does not hold the feet
 	return true
 
-func _knock_out(v: SimPlayer) -> void:
+## `trap`: something of the arena did it.
+func _knock_out(v: SimPlayer, trap := false) -> void:
 	v.hp = 0
 	if v.held_by >= 0: _release(players[v.held_by])
 	if v.item > 0: _drop_item(v)
@@ -639,14 +651,19 @@ func _knock_out(v: SimPlayer) -> void:
 	v.respawn_tick = tick + roundi(bal.respawn_time / DT)
 	v.thrown_by = -1
 	var credit := -1
-	# Only an enemy who recently touched the victim earns the point. Falling into a hazard alone gives nothing.
+	# An enemy who recently touched the victim earns the point.
 	if v.last_hitter >= 0 and time - v.last_hit_t <= bal.ko_credit_window and players[v.last_hitter].team != v.team:
 		credit = v.last_hitter
 		players[credit].kos += 1
 		players[credit].score += 1
 		scores[players[credit].team] += 1
+	elif trap:
+		# Otherwise the other team gets it, in a Royal Rumble everybody else.
+		if ffa:
+			for p in players: scores[p.team] += int(p != v)
+		else: scores[1 - v.team] += 1
 	if elimination: v.out = true
-	emit([Ev.KO, v.slot, credit, v.pos])
+	emit([Ev.KO, v.slot, credit, v.pos, trap])
 	emit([Ev.SCORE, scores.duplicate()])
 
 func _respawn(p: SimPlayer) -> void:
@@ -682,18 +699,29 @@ func _spawn_position(p: SimPlayer) -> Vector3:
 	return best
 
 func _hazards(p: SimPlayer) -> void:
-	if p.state == St.DEAD or p.hazard_cd > 0.0: return
+	if p.state == St.DEAD: return
+	if p.state == St.SINK:
+		if p.state_t <= 0.0:
+			p.item = 0          # the sand keeps it
+			_knock_out(p, true)
+		return
+	if p.state == St.SWIM:
+		if p.state_t == bal.swim_time: _fall_in(p)
+		elif p.state_t <= 0.0 and p.protect <= 0.0 and p.invincible_t <= 0.0:
+			p.item = 0
+			_knock_out(p, true)
+		return
 	var s := arena.surface_at(p.pos) if p.on_floor else 0
+	if s == Arena.Surf.QUICKSAND:
+		if arena.sand_depth(p.pos) >= bal.sand_middle and p.protect <= 0.0 and p.invincible_t <= 0.0: _swallow(p)
+		return
+	if p.hazard_cd > 0.0: return
 	if s == Arena.Surf.LAVA:
 		for m in arena.movers:
 			if m.has(p.pos.x, p.pos.z, time) and m.top(time) > -0.3: return
 		p.hazard_cd = bal.hazard_cooldown
 		_hurt(p, -1, mini(bal.hazard_medium, 15), Vector3.ZERO, E.NONE, 0.0, 50)
 		if p.state != St.DEAD: p.vel.y = 6.0; p.on_floor = false
-		return
-	if s == Arena.Surf.QUICKSAND:
-		p.hazard_cd = bal.hazard_cooldown
-		_hurt(p, -1, bal.hazard_light, Vector3.ZERO, E.NONE, 0.0, 51)
 		return
 	var near := arena.danger[Arena.cell(p.pos.x, p.pos.z)]
 	if near == 0 or near * 0.1 + 0.7 < p.pos.y: return
@@ -706,6 +734,27 @@ func _hazards(p: SimPlayer) -> void:
 			var hard := h.kind != Hazard.Kind.STEAM
 			_hurt(p, -1, mini(h.dmg, 15), away * h.knock, E.LAUNCH if hard else E.NONE, 0.2, 52 + h.kind)
 			return
+
+## Into the icy water. Whoever was carried has to swim as well.
+func _fall_in(p: SimPlayer) -> void:
+	if p.holding >= 0: _release(p)
+	p.atk_done = true
+	if time - p.last_hit_t <= bal.ko_credit_window: p.last_hit_t = time
+
+## In the middle of the quicksand there is no way back. Whoever was carried jumps off in time.
+func _swallow(p: SimPlayer) -> void:
+	if p.holding >= 0:
+		var v := players[p.holding]
+		var away := Vector2(p.pos.x - arena.pit.x, p.pos.z - arena.pit.y)
+		away = away.normalized() if away.length() > 0.05 else Vector2(sin(p.yaw), cos(p.yaw))
+		_launch(v, Vector3(away.x, 0, away.y) * 5.5, bal.throw_up_velocity, bal.player_throw_distance)
+	p.state = St.SINK
+	p.state_t = bal.sand_sink_time
+	p.vel = Vector3.ZERO
+	p.atk_done = true
+	# The one who pushed or threw them in earns the point, even though it takes a while.
+	if time - p.last_hit_t <= bal.ko_credit_window: p.last_hit_t = time
+	emit([Ev.SINK, p.slot, p.pos])
 
 # ---------------------------------------------------------------- projectiles
 
@@ -793,7 +842,7 @@ func _step_proj(j: Proj) -> bool:
 		j.pos = np
 		if j.done < 0.0:
 			for v in players:
-				if v.slot == j.owner or v.state == St.DEAD or v.state == St.HELD or j.hit.has(v.slot): continue
+				if v.slot == j.owner or v.state in OUT_OF_REACH or j.hit.has(v.slot): continue
 				if v.team == j.team: continue
 				var d := v.pos + Vector3.UP * 0.8 - j.pos
 				if absf(d.y) > 0.8 + r or Vector2(d.x, d.z).length() > 0.45 + r: continue
@@ -828,7 +877,7 @@ func _step_trap(j: Proj, def: ItemDef) -> bool:
 		emit([Ev.BREAK, j.type, j.pos, -1])
 		return true
 	for v in players:
-		if v.team == j.team or v.state == St.DEAD or v.state == St.HELD or not v.on_floor: continue
+		if v.team == j.team or v.state in OUT_OF_REACH or not v.on_floor: continue
 		if v.pos.distance_to(j.pos) > def.radius: continue
 		match def.effect:
 			E.SLOW:
@@ -847,7 +896,7 @@ func _step_trap(j: Proj, def: ItemDef) -> bool:
 func _explode(j: Proj, def: ItemDef) -> void:
 	emit([Ev.EXPLODE, def.id, j.pos])
 	for v in players:
-		if v.state == St.DEAD: continue
+		if v.state in [St.DEAD, St.SINK, St.SWIM]: continue
 		var to := v.pos + Vector3.UP * 0.6 - j.pos
 		var d := to.length()
 		if d > def.radius + 0.3: continue

@@ -53,6 +53,8 @@ var _muck_size := 0.0
 var _had_poop := false
 var clip := ""          # the motion that plays instead of the poses made here, see Clip
 var clip_t := 0.0
+var iced := false       # inside a block of ice, see GameView
+const ICED := 99
 var dances := true       # now and then, while standing around
 var own_clip := false   # clip and clip_t are set from outside
 var _stage_t := 0.0
@@ -151,7 +153,31 @@ func animate(dt: float) -> void:
 		brow = r[0]; eyes = r[1]; mouth = r[2]
 		rate = 9.0
 	else:
-		match state:
+		match ICED if iced else int(state):
+			ICED:
+				# Caught in the middle of a shout, both arms up.
+				_set_pose(B.ARM_L, -2.35, 0, 0.62); _set_pose(B.ARM_R, -2.0, 0, -0.72)
+				_set_pose(B.FORE_L, -0.75); _set_pose(B.FORE_R, -1.05)
+				_set_pose(B.HEAD, -0.32, 0.22, 0.16); _set_pose(B.CHEST, -0.1)
+				_set_pose(B.LEG_L, -0.5, 0, 0.12); _set_pose(B.LEG_R, 0.35, 0, -0.1); _set_pose(B.SHIN_L, 0.7); _set_pose(B.SHIN_R, 0.5)
+				brow = -0.9; eyes = 1.4; mouth = Vector3(1.2, 3.0, 1)
+				rate = 26.0 if _state_t < 0.22 else 0.0
+			St.SWIM:
+				# Dog paddle with crawling arms: nobody swims nicely in water this cold.
+				var go := clampf(speed / 2.2, 0.0, 1.0)
+				var a := t * lerpf(9.0, 15.0, go)
+				_tilt.x = lerpf(0.05, 0.62, go)
+				_tilt.z = sin(a) * lerpf(0.05, 0.16, go)
+				var shiver := sin(t * 47.0) * 0.07
+				_set_pose(B.ARM_L, lerpf(-1.25 + sin(a) * 0.5, -1.75 + sin(a) * 1.35, go), 0, lerpf(1.0 + cos(a) * 0.3, 0.22, go) + shiver)
+				_set_pose(B.ARM_R, lerpf(-1.25 - sin(a) * 0.5, -1.75 - sin(a) * 1.35, go), 0, lerpf(-1.0 + cos(a) * 0.3, -0.22, go) + shiver)
+				_set_pose(B.FORE_L, -0.45 - maxf(0.0, cos(a)) * 0.6); _set_pose(B.FORE_R, -0.45 - maxf(0.0, -cos(a)) * 0.6)
+				_set_pose(B.LEG_L, sin(a * 1.4) * 0.6); _set_pose(B.LEG_R, -sin(a * 1.4) * 0.6)
+				_set_pose(B.SHIN_L, 0.45); _set_pose(B.SHIN_R, 0.45)
+				_set_pose(B.HEAD, lerpf(-0.28, -0.72, go), shiver * 1.5 + sin(t * 3.1) * 0.22 * (1.0 - go), shiver)
+				_set_pose(B.CHEST, 0.0, sin(a) * 0.22 * go, 0.0)
+				brow = -0.9; eyes = 1.35; mouth = Vector3(1.25, 1.7 + 0.9 * absf(sin(t * 19.0)), 1)      # the teeth chatter
+				rate = 22.0
 			St.FREEZE:
 				rate = 0.0
 				mouth = Vector3(1.3, 0.4, 1)
@@ -180,6 +206,15 @@ func animate(dt: float) -> void:
 				_set_pose(B.HEAD, 0.4 * sin(k * PI), sin(t * 14) * 0.5 * (1 - k))
 				_set_pose(B.ARM_L, -0.9 * (1 - k)); _set_pose(B.ARM_R, -0.9 * (1 - k))
 				brow = -0.3; eyes = 0.6
+			St.SINK:
+				# Up to the neck in sand: both arms wave above the head until they are gone too.
+				var wild := 0.35 + minf(_state_t, 1.5) * 0.25
+				_set_pose(B.ARM_L, -2.95 + sin(t * 13.0) * wild * 0.5, 0, 0.35 + cos(t * 11.0) * wild)
+				_set_pose(B.ARM_R, -2.95 + cos(t * 12.0) * wild * 0.5, 0, -0.35 + sin(t * 11.7) * wild)
+				_set_pose(B.FORE_L, -0.25 + sin(t * 15.0) * 0.3); _set_pose(B.FORE_R, -0.25 + cos(t * 14.0) * 0.3)
+				_set_pose(B.HEAD, -0.55, sin(t * 7.0) * 0.45, cos(t * 6.0) * 0.12)
+				_set_pose(B.CHEST, -0.12, sin(t * 6.0) * 0.25, cos(t * 7.5) * 0.14)
+				brow = -0.9; eyes = 1.4; mouth = Vector3(1.1, 3.0, 1)
 			St.DEAD:
 				brow = -0.8; eyes = 0.12; mouth = Vector3(1.0, 1.8, 1)
 			St.DODGE:
@@ -209,7 +244,7 @@ func animate(dt: float) -> void:
 		_set_pose(B.HEAD, sin(t * 5) * 0.12, 0, cos(t * 5) * 0.2)
 		brow = -0.6; eyes = 0.45
 	_blink -= dt
-	if _blink < 0.0:
+	if _blink < 0.0 and not iced:
 		eyes = 0.08
 		if _blink < -0.12: _blink = randf_range(1.5, 4.5)
 	_choose_clip(dt)
@@ -268,6 +303,7 @@ func _choose_clip(dt: float) -> void:
 		var from := TRIP_FROM if stage == -7 else 0.0
 		clip_t = from + fposmod(_stage_t, Clip.named(clip).length - from)
 	elif stage != 0: pass
+	elif iced: pass
 	elif state == St.DEAD:
 		# Flies back, lands on the neck and lies flat. Someone who was thrown is in the air already.
 		var thrown := _came_from == St.LAUNCH

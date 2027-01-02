@@ -41,5 +41,11 @@ static func image(path: String, half := false) -> Image:
 
 ## For res://tools: writes a picture and tells Godot to leave the file alone.
 static func store(im: Image, path: String, quality := 0.88) -> void:
+	if im.get_format() == Image.FORMAT_RGBA8:
+		# WebP throws the colours away where alpha is 0 and smears streaks over them. In the surfaces alpha is not transparency
+		# and the colours count everywhere, so nothing may be quite 0.
+		var raw := im.get_data()
+		for i in range(3, raw.size(), 4): raw[i] = maxi(raw[i], 1)
+		im = Image.create_from_data(im.get_width(), im.get_height(), false, Image.FORMAT_RGBA8, raw)
 	im.save_webp(path, true, quality)
 	FileAccess.open(path + ".import", FileAccess.WRITE).store_string("[remap]\n\nimporter=\"keep\"\n")

@@ -6,6 +6,7 @@ enum Mode { WANDER, SEEK, CHASE, FLEE, ESCAPE }
 const St := SimPlayer.St
 const K := ItemDef.Kind
 const E := ItemDef.Effect
+const WAKES := [0.5, 0.3, 0.12]      # seconds until a bot in the water knows what to do: easy, normal, hard
 
 var rng := RandomNumberGenerator.new()
 var skill := 1
@@ -32,13 +33,17 @@ func tick(sim: MatchSim, p: SimPlayer) -> Array:
 	if p.state == St.HELD:
 		return [Vector2.ZERO, Defs.B_JUMP if rng.randf() < 0.05 * (skill + 1) else 0]
 	if p.poop_t > 0.0: return _blind(sim)
+	if p.state == St.SWIM:
+		if sim.bal.swim_time - p.state_t < WAKES[skill]: return [Vector2.ZERO, 0]
+		var off := _from_lake(sim, p)
+		return [off.normalized() if off.length() > 0.05 else Vector2(sin(p.yaw), cos(p.yaw)), 0]
 	if sim.time >= next_think and sim.path_budget > 0:
 		sim.path_budget -= 1
 		next_think = sim.time + sim.bal.bot_think_time[skill] * rng.randf_range(0.85, 1.15)
 		_think(sim, p)
 	if not p.can_act(): return [_steer(sim, p), 0]
 	var press := 0
-	var mv := escape if mode == Mode.ESCAPE else _steer(sim, p)
+	var mv := _keep_dry(sim, p, escape if mode == Mode.ESCAPE else _steer(sim, p))
 	if mode == Mode.ESCAPE and rng.randf() < sim.bal.bot_dodge_chance[skill] * 0.1: press |= Defs.B_DODGE
 	press |= _fight(sim, p)
 	if press & (Defs.B_PUNCH | Defs.B_KICK | Defs.B_THROW | Defs.B_GRAB) and target >= 0 and mode != Mode.SEEK:
@@ -60,6 +65,23 @@ func tick(sim: MatchSim, p: SimPlayer) -> Array:
 	if path_i < path.size() and path[path_i].y - p.pos.y > 0.6 and Vector2(path[path_i].x - p.pos.x, path[path_i].z - p.pos.z).length() < 1.6:
 		press |= Defs.B_JUMP
 	return [mv, press]
+
+func _from_lake(sim: MatchSim, p: SimPlayer) -> Vector2:
+	return Vector2(p.pos.x - sim.arena.lake.x, p.pos.z - sim.arena.lake.y)
+
+## Near the hole in the ice: brakes in time, and goes around it.
+func _keep_dry(sim: MatchSim, p: SimPlayer, mv: Vector2) -> Vector2:
+	if sim.arena.lake.z == 0.0 or p.pos.y > 1.0: return mv
+	var off := _from_lake(sim, p)
+	var gap := off.length() - sim.arena.lake.z
+	if gap > 6.0 or gap < 0.0: return mv
+	var out := off.normalized()
+	var toward := maxf(0.0, -Vector2(p.vel.x, p.vel.z).dot(out))
+	if toward * toward / (2.0 * sim.bal.ice_accel) + 0.5 > gap: return out
+	var into := -mv.dot(out)
+	if gap > 1.5 or into <= 0.0: return mv
+	var along := mv + out * into
+	return along.normalized() if along.length() > 0.2 else out.orthogonal() * strafe
 
 ## Runs away with all it has. Towards an enemy it keeps enough energy to lift and throw them.
 func _wants_run(sim: MatchSim, p: SimPlayer) -> bool:
@@ -85,7 +107,7 @@ func _think(sim: MatchSim, p: SimPlayer) -> void:
 	target = -1
 	var best := INF
 	for e in sim.players:
-		if e.team == p.team or e.state == St.DEAD: continue
+		if e.team == p.team or e.state in [St.DEAD, St.SINK, St.SWIM]: continue
 		var d := e.pos.distance_to(p.pos) + absf(e.pos.y - p.pos.y) * 2.0 + e.hp * 0.03
 		if e.protect > 0.0 or e.invincible_t > 0.0: d += 15.0
 		if d < best:
@@ -97,6 +119,7 @@ func _think(sim: MatchSim, p: SimPlayer) -> void:
 	if p.item == 0 and p.holding < 0:
 		for id in sim.pickups:
 			var k: MatchSim.Pickup = sim.pickups[id]
+			if sim.arena.swallows(k.pos): continue
 			var def := Defs.item(k.type)
 			var d2 := k.pos.distance_to(p.pos) + absf(k.pos.y - p.pos.y) * 2.0
 			d2 -= def.rarity * 3.0
@@ -179,7 +202,7 @@ func _fight(sim: MatchSim, p: SimPlayer) -> int:
 			return Defs.B_GRAB
 	if target < 0: return 0
 	var e := sim.players[target]
-	if e.state == St.DEAD: return 0
+	if e.state in [St.DEAD, St.SINK, St.SWIM]: return 0
 	var to := e.pos - p.pos
 	var d := Vector2(to.x, to.z).length()
 	if d > 8.0: return 0

@@ -55,6 +55,17 @@ var _over := false
 var _sweat := 0.0
 var _dust := {}
 var _smoke := 0.0
+var _sunk := {}             # slot -> how far somebody stands in the quicksand, in metres
+var _sink := {}             # slot -> seconds since the sand has them for good
+var _wade := {}             # slot -> seconds until the next ripple
+var _warned := -99.0
+var _singed := {}           # slot -> until when somebody smokes after a bath in lava
+var _sizzle := {}
+var _swum := {}             # slot -> seconds in the water
+var _iced := {}             # slot -> seconds in the ice
+var _climb := {}            # slot -> how far below the floor they still are while they climb out
+var _blocks := {}           # slot -> the ice around them
+const BURSTS := 2.45        # seconds after which the block breaks
 var _beep := -1
 var bot_input: Callable           # tests can drive the local player
 const CAM_DIR := Vector3(0.4055, 0.8192, 0.4055)   # 55 degrees down, looking north-west
@@ -387,7 +398,7 @@ func _process(dt: float) -> void:
 			if f < 1.0: continue
 			q.erase("fly")
 			q.node.rotation = Vector3.ZERO
-			fx.burst("dust", q.pos + Vector3.UP * 0.1, Color(0, 0, 0, 0), 0.9)
+			fx.dust(q.pos + Vector3.UP * 0.1)
 		q.node.rotation.y += dt * 1.6
 		q.node.position.y = q.pos.y + q.lift + sin(clock * 3.0 + id) * 0.08
 	view.animate(clock if me < 0 else clock)
@@ -396,15 +407,16 @@ func _process(dt: float) -> void:
 
 func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt: float) -> void:
 	var r := rigs[i]
-	var gone := fl & 256 != 0 and st == St.DEAD and r._state_t > 1.6
+	var gone := (fl & 256 != 0 and st == St.DEAD and r._state_t > 1.6) or _swallowed(i, p, st, ground, dt)
+	if arena.lake.z > 0.0: gone = _bathes(i, p, st, dt) or gone
 	r.visible = not gone
 	var v := (p - shown[i]) / maxf(dt, 0.001)
 	shown[i] = p
-	r.position = p
+	r.position = p - Vector3.UP * _sunk[i]
 	r.rotation.y = yaw
-	marks[i].visible = r.visible and st != St.HELD
+	marks[i].visible = r.visible and st != St.HELD and st != St.SINK and st != St.SWIM and not r.iced
 	var floor_y := arena.floor_at(p.x, p.z, p.y + 0.1, clock)
-	marks[i].position = Vector3(p.x, floor_y + 0.04, p.z)
+	marks[i].position = Vector3(p.x, floor_y + (0.09 if p.y < 0.1 and arena.on_sand(p) else 0.04), p.z)
 	marks[i].rotation.y = yaw
 	if not cam.is_position_in_frustum(p + Vector3.UP * 0.8): return     # off-screen characters are not animated
 	if Settings.spare > 0 and i != me:
@@ -427,19 +439,157 @@ func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt
 	r.animate(dt)
 	# Spawn protection blinks, invincibility glows, ice turns blue.
 	var tint := Color(0, 0, 0, 0)
-	if st == St.FREEZE: tint = Color(0.4, 0.8, 1.0, 0.6)
+	if st == St.FREEZE or r.iced: tint = Color(0.4, 0.8, 1.0, 0.42 if r.iced else 0.6)
+	elif st == St.SWIM: tint = Color(0.35, 0.72, 1.0, 0.38 * smoothstep(0.1, 1.0, _swum.get(i, 0.0) / Defs.bal.swim_time))
 	elif fl & 8: tint = Color.from_hsv(fmod(clock * 1.5, 1.0), 0.6, 1.0, 0.45)
 	elif fl & 4: tint = Color(0.3, 0.45, 1.0, 0.35)
 	elif fl & 2 and int(clock * 10) % 2: tint = Color(1, 1, 1, 0.5)
 	_tint(r, tint)
-	if (pred.me.running if i == me else fl & 1024 != 0) and ground:      # dust under running feet
+	if (pred.me.running if i == me else fl & 1024 != 0) and ground and _sunk[i] < 0.05:      # dust under running feet
 		_dust[i] = _dust.get(i, 0.0) - dt
-		if _dust[i] < 0.0: _dust[i] = 0.16; fx.burst("dust", p + Vector3.UP * 0.12, Color(0, 0, 0, 0), 0.55)
+		if _dust[i] < 0.0: _dust[i] = 0.16; fx.dust(p + Vector3.UP * 0.12, 0.8)
+	if _singed.get(i, 0.0) > clock and st != St.DEAD and clock > _sizzle.get(i, 0.0):
+		_sizzle[i] = clock + 0.11
+		_show("singed", p + Vector3.UP * 0.9)
 	if r.holding or (r.held_item > 0 and Defs.item(r.held_item).heavy):
 		_sweat -= dt
 		if _sweat < 0.0:
 			_sweat = 0.35
 			fx.burst("sweat", p + Vector3(0, 1.6, 0))
+
+## The quicksand: legs disappear in it, and who is caught in its middle goes down altogether. True when nothing is left to see.
+func _swallowed(i: int, p: Vector3, st: int, ground: bool, dt: float) -> bool:
+	var deep := arena.sand_depth(p) if (ground or st == St.SINK) and st != St.HELD and st != St.LAUNCH else 0.0
+	var was: float = _sunk.get(i, 0.0)
+	if st == St.DEAD:
+		_sink.erase(i)
+		return deep >= Defs.bal.sand_middle - 0.05
+	var to := lerpf(0.12, 0.55, minf(1.0, deep / Defs.bal.sand_middle)) if deep > 0.0 else 0.0
+	if st == St.SINK:
+		_sink[i] = _sink.get(i, 0.0) + dt
+		var k := minf(1.0, _sink[i] / Defs.bal.sand_sink_time)
+		to = lerpf(0.55, 2.25, k * k * 0.35 + k * 0.65)
+	else: _sink.erase(i)
+	_sunk[i] = lerpf(was, to, 1.0 - exp(-9.0 * dt)) if to > 0.0 or ground else 0.0
+	if deep <= 0.0: return false
+	_wade[i] = _wade.get(i, 0.0) - dt
+	if _wade[i] < 0.0 and _near(p):
+		_wade[i] = 0.30 if st == St.SINK else 0.45
+		fx.play("sand_sink" if st == St.SINK else "sand_wade", Vector3(p.x, 0.05, p.z))
+	if i == me and st != St.SINK:
+		if clock - _warned > 4.0 or clock < _warned:
+			hud.tip("QUICKSAND!", "Keep moving to get out. Its middle swallows you!")
+			Sfx.personal("slime", -4.0)
+		_warned = clock
+	return false
+
+## The hole in the ice: splashes, swims, climbs out or freezes in a block that breaks at last. True when nothing is left to see.
+func _bathes(i: int, p: Vector3, st: int, dt: float) -> bool:
+	var r := rigs[i]
+	var top := Vector3(p.x, ArenaView.WATER, p.z)
+	if st == St.SWIM:
+		if not _swum.has(i):
+			_swum[i] = 0.0
+			_wade[i] = 0.25
+			_show("water_splash", top, Vector3.ZERO, 1.5)
+			Sfx.world("plunge", top, 2.0)
+			if i == me: hud.tip("SWIM OUT!", "You freeze in %s seconds" % String.num(Defs.bal.swim_time, 1)); Sfx.voice("yell", info[me].chr)
+		_swum[i] += dt
+		var s: float = _swum[i]
+		# Goes under at first, comes up again, then bobs.
+		_sunk[i] = minf(1.0, s / 0.10) * (0.96 + 0.70 * exp(-s * 5.0) * cos(s * 10.0) + 0.05 * sin(clock * 8.0 + i))
+		_wade[i] -= dt
+		if _wade[i] < 0.0:
+			_wade[i] = 0.24
+			_show("swim", top, Vector3.ZERO, 1.25)
+			if i == me or _near(p): Sfx.world("paddle", top, -3.0)
+		return false
+	if st == St.DEAD and (_swum.has(i) or _iced.has(i)):
+		if not _iced.has(i):
+			_swum.erase(i)
+			_iced[i] = 0.0
+			r.iced = true
+			if not _blocks.has(i): _blocks[i] = _ice_block()
+			_show("freeze_over", top, Vector3.ZERO, 1.3)
+			Sfx.world("freeze", top, 4.0)
+		var was: float = _iced[i]
+		_iced[i] += dt
+		var k: float = _iced[i]
+		if k >= BURSTS:
+			_blocks[i].visible = false
+			if was < BURSTS:
+				_show("ice_burst", top, Vector3.ZERO, 1.4)
+				Sfx.world("shatter", top, 3.0)
+			return true
+		# The block lifts them a little, then it sways in the water.
+		var calm := smoothstep(0.0, 0.5, k)
+		_sunk[i] = lerpf(0.96, 0.66, calm) + 0.05 * sin(k * 3.4) * calm
+		var shake := smoothstep(BURSTS - 0.5, BURSTS, k) * 0.035 * sin(k * 75.0)
+		r.rotation.x = 0.07 * sin(k * 2.3) * calm
+		r.rotation.z = 0.09 * sin(k * 2.9 + 1.0) * calm + shake
+		var block: MeshInstance3D = _blocks[i]
+		block.visible = true
+		block.transform = Transform3D(Basis.from_euler(Vector3(r.rotation.x, r.rotation.y, r.rotation.z)) * Basis.from_scale(Vector3.ONE * lerpf(0.86, 1.0, ease(minf(1.0, k / 0.3), 0.4))), p - Vector3.UP * _sunk[i])
+		var ice := block.material_override as ShaderMaterial
+		ice.set_shader_parameter("grown", clampf(k / 0.34, 0.0, 1.0))
+		ice.set_shader_parameter("split", smoothstep(BURSTS - 0.7, BURSTS, k))
+		return false
+	if _swum.has(i) and st != St.DEAD:
+		_climb[i] = _sunk[i]
+		_show("swim_out", top)
+		Sfx.world("paddle", top)
+	_dry(i)
+	if _climb.has(i):
+		_climb[i] = maxf(0.0, _climb[i] - dt * 7.0)
+		_sunk[i] = _climb[i]
+		if _climb[i] == 0.0: _climb.erase(i)
+	return false
+
+func _dry(i: int) -> void:
+	_swum.erase(i)
+	if not _iced.has(i) and not rigs[i].iced: return
+	_iced.erase(i)
+	rigs[i].iced = false
+	rigs[i].rotation = Vector3(0, rigs[i].rotation.y, 0)
+	if _blocks.has(i): _blocks[i].visible = false
+
+static var _ice_mesh: ArrayMesh
+## A rough crystal, large enough for everybody with both arms up.
+func _ice_block() -> MeshInstance3D:
+	if not _ice_mesh:
+		var dice := RandomNumberGenerator.new()
+		dice.seed = 21
+		const SIDES := 9
+		var rings := []
+		for row in [[-0.05, 0.50], [0.55, 0.76], [1.45, 0.80], [1.98, 0.62], [2.20, 0.30]]:
+			var ring := []
+			for k in SIDES:
+				var way: float = (k + dice.randf_range(-0.22, 0.22)) * TAU / SIDES
+				ring.append(Vector3(cos(way), 0, sin(way)) * row[1] * dice.randf_range(0.90, 1.10) + Vector3.UP * (row[0] + dice.randf_range(-0.09, 0.09)))
+			rings.append(ring)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_smooth_group(-1)      # every face flat, as ice breaks
+		for j in rings.size() - 1:
+			for k in SIDES:
+				var q: Array = [rings[j][k], rings[j][(k + 1) % SIDES], rings[j + 1][(k + 1) % SIDES], rings[j + 1][k]]
+				for v: int in [0, 1, 2, 0, 2, 3]: st.add_vertex(q[v])
+		for k in SIDES:
+			for v: Vector3 in [rings[-1][k], rings[-1][(k + 1) % SIDES], Vector3(0.05, 2.28, 0.0)]: st.add_vertex(v)
+		st.generate_normals()
+		_ice_mesh = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _ice_mesh
+	mi.material_override = ShaderMaterial.new()
+	mi.material_override.shader = preload("res://scripts/view/ice_block.gdshader")
+	mi.material_override.set_shader_parameter("cells", load("res://arenas/lava_cells.png"))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+## Somebody who was in the water a moment ago.
+func _froze(at: Vector3) -> bool:
+	return arena.lake.z > 0.0 and at.y < 1.0 and Vector2(at.x - arena.lake.x, at.z - arena.lake.y).length() < arena.lake.z
 
 func _tint(r: Rig, c: Color) -> void:
 	if c.a == 0.0:
@@ -635,11 +785,23 @@ func _event(e: Array) -> void:
 			if e[2] > 0: hud.pop("+%d" % e[2], shown[e[1]], Color(0.4, 1, 0.5))
 			if _mine(e[1]): Sfx.personal("heal")
 		Ev.HIT: _hit(e)
+		Ev.SINK:
+			hud.pop("HELP!", e[2] + Vector3.UP * 1.4, Color(1, 0.85, 0.45), 1.5)
+			Sfx.world("sink", e[2], 2.0)
+			if e[1] == me:
+				hud.tip("Too deep!", "The quicksand has you...")
+				Sfx.voice("yell", info[me].chr)
 		Ev.KO:
-			fx.burst("star", shown[e[1]] + Vector3.UP, Color(0, 0, 0, 0), 1.4)
+			var sank := arena.sand_depth(e[3]) > 0.0 and _sink.has(e[1])
+			if sank:
+				_show("sand_gulp", Vector3(e[3].x, 0.05, e[3].z))
+				hud.pop("GULP!", e[3] + Vector3.UP * 0.6, Color(1, 0.82, 0.4), 1.7)
+				Sfx.world("gulp", e[3], 3.0)
+			elif _froze(e[3]): hud.pop("FROZEN!", e[3] + Vector3.UP * 1.3, Color(0.65, 0.93, 1.0), 1.7)
+			else: fx.burst("star", shown[e[1]] + Vector3.UP, Color(0, 0, 0, 0), 1.4)
 			info[e[1]].deaths += 1
 			if e[2] >= 0: info[e[2]].kos += 1
-			hud.feed(e[2], e[1])
+			hud.feed(e[2], e[1], "sank in the quicksand" if sank else "froze in the water" if _froze(e[3]) else "met a hazard", e.size() > 4 and e[4])
 			if _mine(e[1], e[2]): hud.hush()
 			if e[1] != me: hud.ko(shown[e[1]], e[2] == me)      # your own is shown in the middle of the screen
 			if _mine(e[1], e[2]):
@@ -649,6 +811,9 @@ func _event(e: Array) -> void:
 			elif e[2] == me: Sfx.voice("laugh", info[me].chr, true, -3.0)
 		Ev.RESPAWN:
 			shown[e[1]] = e[2]
+			_sunk[e[1]] = 0.0
+			_climb.erase(e[1])
+			_dry(e[1])
 			_show("respawn", e[2])
 			if _mine(e[1]): Sfx.personal("respawn")
 		Ev.SCORE: scores = e[1]
@@ -660,15 +825,16 @@ func _event(e: Array) -> void:
 			if _mine(e[1]): Sfx.voice("jump", info[me].chr, true, -4.0)
 		Ev.BOUNCE:
 			Sfx.world(ITEM_SOUND[e[1]], e[2], -3.0)
-			fx.burst("dust", e[2], Color(0, 0, 0, 0), 0.7)
+			if _near(e[2]): fx.dust(e[2])
 		Ev.BREAK:
-			fx.burst("chips" if e[1] == 7 else "splash" if e[1] == 16 else "poof", e[2], Defs.item(e[1]).color)
+			if not e[1] in [7, 16]: _show("poof", e[2])
+			else: fx.burst("chips" if e[1] == 7 else "splash", e[2], Defs.item(e[1]).color)
 			if e[1] in [7, 16]: Sfx.world(ITEM_SOUND[e[1]], e[2])
 		Ev.STATUS:
 			var pos := shown[e[1]] + Vector3.UP * 1.4
 			match e[2]:
 				ItemDef.Effect.POOP: _show("poop_splash", shown[e[1]]); hud.pop("EWW!", pos, Color(0.75, 0.55, 0.3))
-				ItemDef.Effect.DIZZY: fx.burst("stink", pos); hud.pop("PHEW!", pos, Color(0.75, 0.9, 0.3))
+				ItemDef.Effect.DIZZY: _show("stink_cloud", shown[e[1]] + Vector3.UP, Vector3.ZERO, 0.5); hud.pop("PHEW!", pos, Color(0.75, 0.9, 0.3))
 				ItemDef.Effect.FREEZE: _show("ice", shown[e[1]]); hud.pop("BRRR!", pos, Color(0.7, 0.95, 1))
 				ItemDef.Effect.SLIP: hud.pop("WHOOPS!", pos, Color(1, 0.9, 0.3)); Sfx.world("slip", pos)
 				ItemDef.Effect.SLOW: _show("sticky_slime", shown[e[1]]); hud.pop("YUCK!", pos, Color(0.5, 1, 0.4))
@@ -711,7 +877,9 @@ func _hit(e: Array) -> void:
 	match kind:
 		1: _show("punch_hit", shown[vic], from, 1.6)
 		2: _show("kick_hit", shown[vic], from, 1.35)
-		50: _show("fire", shown[vic])     # lava
+		50:      # lava
+			_show("lava_splash", shown[vic])
+			_singed[vic] = clock + 2.4
 		101: _show("hammer_hit", shown[vic], from, 1.6)
 		_: fx.burst("star", at, Color(0, 0, 0, 0), 1.1)
 	var involved := _mine(by, vic)
@@ -744,9 +912,9 @@ func _explosion(type: int, at: Vector3) -> void:
 		11: if near: fx.blast("ice", pos, def.radius, CrazyLlamaVFX.CYAN)
 		12: if near: fx.blast("electric_shock", pos, def.radius, CrazyLlamaVFX.BLUE)
 		15:
-			if near: for i in 3: fx.play("dust_knockback", pos, Vector3.BACK.rotated(Vector3.UP, i * TAU / 3), 1.5)
-			fx.burst("wind", pos, Color(0, 0, 0, 0), 1.5); hud.pop("WHOOOSH!", pos, Color(0.85, 0.92, 1), 1.6)
-		17: fx.burst("stink", pos, Color(0, 0, 0, 0), 1.7)
+			if near: fx.blast("tornado", pos, def.radius, Color(0.8, 0.9, 1.0))
+			hud.pop("WHOOOSH!", pos, Color(0.85, 0.92, 1), 1.6)
+		17: if near: fx.play("stink_cloud", pos, Vector3.ZERO, clampf(def.radius / 2.0, 0.9, 1.7))
 		19: fx.burst("splash", pos, Color(0, 0, 0, 0), 1.6); hud.pop("SPLOOSH!", pos, Color(0.5, 0.8, 1), 1.3)
 		24: if near: fx.blast("healing", pos, def.radius, CrazyLlamaVFX.GREEN)
 	if type in [11, 12, 15, 17, 19, 24]: Sfx.world(ITEM_SOUND[type], pos, 1.0)

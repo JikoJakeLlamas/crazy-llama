@@ -10,18 +10,12 @@ var t := 0.0
 const KINDS := {
 	#            amount life speed  up  gravity size  colour                     shape
 	"star": [8, 0.45, 4.0, 2.5, 6.0, 0.16, Color(1, 0.9, 0.2), "star"],
-	"dust": [6, 0.5, 1.6, 1.0, 1.0, 0.24, Color(0.85, 0.8, 0.72), "ball"],
-	"boom": [16, 0.6, 7.0, 4.0, 8.0, 0.42, Color(1, 0.55, 0.1), "ball"],
-	"smoke": [12, 0.9, 2.5, 2.5, -1.5, 0.55, Color(0.35, 0.33, 0.33), "ball"],
 	"splash": [14, 0.6, 4.0, 4.0, 14.0, 0.17, Color(0.3, 0.65, 1), "ball"],
 	"heal": [10, 0.9, 0.9, 2.5, -1.0, 0.16, Color(0.4, 1, 0.5), "plus"],
 	"ice": [14, 0.7, 4.0, 2.5, 8.0, 0.17, Color(0.7, 0.93, 1), "box"],
-	"stink": [10, 1.4, 1.4, 1.2, -0.6, 0.45, Color(0.62, 0.78, 0.2), "ball"],
-	"poof": [9, 0.4, 2.4, 1.5, 0.0, 0.3, Color(1, 1, 1), "ball"],
 	"chips": [10, 0.7, 4.0, 4.0, 14.0, 0.17, Color(0.7, 0.48, 0.25), "box"],
 	"sweat": [3, 0.45, 1.5, 2.0, 8.0, 0.08, Color(0.6, 0.85, 1), "ball"],
 	"tears": [6, 0.7, 1.6, 2.4, 10.0, 0.08, Color(0.45, 0.75, 1), "ball"],
-	"wind": [16, 0.8, 6.0, 5.0, 0.0, 0.26, Color(0.85, 0.9, 1), "box"],
 }
 static var _shapes := {}
 static var _keep: Material      # holds on to the compiled shader of the pack between matches
@@ -73,6 +67,11 @@ func play(effect: String, at: Vector3, dir := Vector3.ZERO, strength := 1.0) -> 
 func blast(effect: String, at: Vector3, radius: float, colour: Color) -> void:
 	play(effect, at, Vector3.ZERO, clampf(radius / 2.0, 0.9, 1.7))
 	pack._ring(at, Color(colour, 0.8), radius / 4.0, 0.42, 4.0, 0.07)
+
+## A little dust, from running feet and things that fall.
+func dust(at: Vector3, size := 1.0) -> void:
+	for i in 2 if pack.quality == 0 else 3:
+		pack._cloud(at + pack._rand_flat() * 0.15 * size, pack._rand_flat() * 1.1 * size + Vector3.UP * 0.5, randf_range(0.45, 0.7), 0.26 * size, pack.DIRT, 1.9)
 
 static func _shape(k: String) -> Mesh:
 	if not _shapes.has(k):

@@ -170,10 +170,223 @@ func _hazard_tests() -> void:
 					if e[0] == MatchSim.Ev.HIT and e[2] == 0 and e[4] == 52 + h.kind: hit += 1
 				s.events.clear()
 			ok(hit > 0, "%s: %s %d hits whoever is in the way" % [s.arena.title, Hazard.Kind.keys()[h.kind], k])
+	_sand()
+	_lake()
+
+## Quicksand: its edge slows and drags, its middle swallows. The client expects the same as the server.
+func _sand() -> void:
+	var b := Defs.bal
 	var s := duel({"arena": 4})
-	put(s, 0, Vector3(17, 0, 42))
+	var a := s.arena
+	var mid := Vector3(a.pit.x, 0, a.pit.y)
+	ok(a.sand_depth(mid) > 0.99 and a.sand_depth(mid + Vector3(a.pit.z + 0.1, 0, 0)) == 0.0, "the sand is deepest in its middle")
+	ok(a.surface_at(mid + Vector3(a.pit.z - 0.3, 0, 0)) == Arena.Surf.QUICKSAND, "and where the picture of it is")
+	# standing still: dragged in slowly, then swallowed
+	for from in [Vector3(4.9, 0, 0), Vector3(0, 0, -4.1), Vector3(-3.4, 0, 2.7)]:
+		s = duel({"arena": 4})
+		var p := s.players[0]
+		put(s, 0, mid + from)
+		var t := 0.0
+		while p.state == St.NORMAL and t < 15.0: s.step(); t += DT
+		ok(p.state == St.SINK and t > 2.0 and t < 8.0, "whoever stands still at the edge is in the middle after %.1f s" % t)
+		ok(p.hp == 100 and has_event(s, MatchSim.Ev.SINK), "without being hurt")
+		press(s, 0, Defs.B_JUMP | Defs.B_DODGE, Vector2(1, 0))
+		ok(p.state == St.SINK and p.on_floor and p.energy == 1.0, "and nothing helps any more")
+		s.events.clear()
+		run(s, b.sand_sink_time - 0.3)
+		ok(p.state == St.SINK, "it takes a while")
+		run(s, 0.4)
+		ok(p.state == St.DEAD and p.deaths == 1 and s.players[1].kos == 0 and s.scores[1] == 1 and s.scores[0] == 0, "then the sand closes, a point for the other team")
+		run(s, b.respawn_time + 0.2)
+		ok(p.state == St.NORMAL and a.sand_depth(p.pos) == 0.0, "back in another place")
+	# walking out: from everywhere outside the middle, also with slow hands
+	for depth in [0.1, 0.35, 0.55]:
+		for load_ in [0, 9]:
+			for k in 8:
+				s = duel({"arena": 4})
+				var dir := Vector3(sin(k * TAU / 8), 0, cos(k * TAU / 8))
+				var p := s.players[0]
+				p.item = load_
+				put(s, 0, mid + Vector3(dir.x * a.pit.z, 0, dir.z * a.pit.w) * (1.0 - depth))
+				var t := 0.0
+				while a.sand_depth(p.pos) > 0.0 and p.state == St.NORMAL and t < 12.0: press(s, 0, 0, Vector2(dir.x, dir.z)); t += DT
+				ok(p.state == St.NORMAL and a.sand_depth(p.pos) == 0.0, "walks out of the sand from depth %.2f with item %d, direction %d, %.1f s" % [depth, load_, k, t])
+				if depth == 0.1 and k == 0 and load_ == 0: ok(t > 0.1, "slowly")
+	# thrown into the middle: the thrower gets the point
+	s = duel({"arena": 4})
+	put(s, 0, mid + Vector3(-5.7, 0, 0), PI / 2)
+	put(s, 1, mid + Vector3(-4.7, 0, 0))
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[0].holding == 1, "grabbed at the sand")
+	press(s, 0, Defs.B_THROW)
+	put(s, 0, Vector3(28, 0, 30))
+	run(s, 1.2)
+	ok(s.players[1].state == St.SINK, "a throw reaches the middle")
+	run(s, b.sand_sink_time + 0.1)
+	ok(s.players[1].state == St.DEAD and s.players[0].kos == 1 and s.scores[0] == 1, "and that is one point, not two")
+	# who carries somebody into it goes alone
+	s = duel({"arena": 4})
+	put(s, 0, mid + Vector3(-5.7, 0, 0), PI / 2)
+	put(s, 1, mid + Vector3(-4.7, 0, 0))
+	press(s, 0, Defs.B_GRAB)
+	s.players[0].pos = mid + Vector3(-1.2, 0, 0)
+	run(s, 0.1)
+	ok(s.players[0].state == St.SINK and s.players[1].state == St.LAUNCH and s.players[0].holding == -1, "the one on the shoulders jumps off")
+	run(s, 1.4)
+	ok(s.players[1].state == St.NORMAL, "and is not swallowed")
+	ok(not s._hurt(s.players[0], 1, 10, Vector3.RIGHT, 0, 0.3, 1) or s.players[0].state == St.SINK, "blows do not free anybody")
+	# protected and invincible characters are dragged, but not swallowed
+	s = duel({"arena": 4})
+	put(s, 0, mid)
+	s.players[0].invincible_t = 2.0
+	run(s, 1.5)
+	ok(s.players[0].state == St.NORMAL, "the invincible stay on top")
+	run(s, 1.0)
+	ok(s.players[0].state == St.SINK, "until that is over")
+	# the client knows it all
+	s = duel({"arena": 4})
+	var me := s.players[0]
+	put(s, 0, mid + Vector3(3.9, 0, 0.5))
+	var pred := Predictor.new(a)
+	pred.correct(s.tick, s.own_snapshot(0), me.yaw)
+	for i in 90:
+		var mv := Vector2(0.3, 0) if i < 30 else Vector2.ZERO
+		pred.tick(mv, 0)
+		press(s, 0, 0, mv)
+	ok(pred.me.pos.distance_to(me.pos) < 0.01, "the client is dragged the same way, %.3f m off" % pred.me.pos.distance_to(me.pos))
+	put(s, 0, mid); run(s, 0.1)
+	pred = Predictor.new(a)
+	pred.correct(s.tick, s.own_snapshot(0), me.yaw)
+	for i in 120: pred.tick(Vector2(1, 0), Defs.B_JUMP)
+	ok(pred.me.state == St.SINK and pred.me.pos.distance_to(me.pos) < 0.3, "and does not walk while it sinks")
+	# bots keep out of it, and get out of it
+	var r := []
+	for i in 12: r.append({"name": "B%d" % i, "chr": i, "team": i % 2, "peer": 0, "difficulty": 1})
+	s = MatchSim.new({"arena": 4, "seed": 5}, r)
+	var sunk := 0
+	var inside := 0
+	var out := 0
+	for i in 30 * 100:
+		if i % 600 == 300: put(s, 3, mid + Vector3(3.8, 0, 0)); out += 1
+		s.events.clear()
+		s.step()
+		for e in s.events: sunk += int(e[0] == MatchSim.Ev.SINK)
+		for p in s.players: inside += int(a.sand_depth(p.pos) > 0.0 and p.on_floor)
+	ok(sunk <= 4, "bots do not walk into the sand: %d swallowed in 100 s, %d of them put there" % [sunk, out])
+	print("  quicksand: twelve bots, %d swallowed in 100 s, %.0f s in the sand" % [sunk, inside * DT])
+
+## The hole in the ice: out again within 1.5 seconds, or frozen. The client expects the same as the server.
+func _lake() -> void:
+	var b := Defs.bal
+	var s := duel({"arena": 3})
+	var a := s.arena
+	var mid := Vector3(a.lake.x, 0.06, a.lake.y)
+	var r := a.lake.z
+	ok(a.surface_at(mid) == Arena.Surf.WATER and a.surface_at(mid + Vector3(r + 0.1, 0, 0)) == Arena.Surf.ICE, "water in the ice")
+	ok(is_equal_approx(b.swim_time, 1.5), "1.5 seconds")
+	for p in a.safe: if Vector2(p.x - mid.x, p.z - mid.z).length() < r + 0.5 and p.y < 1.0: ok(false, "a spawn place in the water")
+	# doing nothing
+	var p := s.players[0]
+	put(s, 0, mid)
+	s.step()
+	ok(p.state == St.SWIM and p.hp == 100, "swims")
+	run(s, 1.4)
+	ok(p.state == St.SWIM, "still swims after 1.4 s")
+	run(s, 0.2)
+	ok(p.state == St.DEAD and p.deaths == 1 and s.scores[1] == 1 and s.scores[0] == 0, "frozen after 1.5 s, a point for the others")
+	run(s, b.respawn_time + 0.2)
+	ok(p.state == St.NORMAL, "back again")
+	# a throw far in every direction, also with something heavy or sticky feet
+	for load_ in [0, 9]:
+		for k in 8:
+			s = duel({"arena": 3})
+			p = s.players[0]
+			p.item = load_
+			p.slow_t = 2.0 if k % 2 else 0.0
+			var dir := Vector2.from_angle(k * TAU / 8)
+			put(s, 0, mid + Vector3(dir.x, 0, dir.y) * (r - 3.6))
+			var t := 0.0
+			var wet := 0.0
+			while t < 2.5:
+				press(s, 0, Defs.B_JUMP | Defs.B_PUNCH if k == 3 else 0, dir); t += DT
+				if p.state == St.SWIM: wet += DT
+			ok(p.deaths == 0 and wet > 0.9 and wet < 1.4 and Vector2(p.pos.x - mid.x, p.pos.z - mid.z).length() > r, "swims out with item %d, direction %d, %.2f s" % [load_, k, wet])
+	# thinking for half a second is too long far from the edge, not near it
+	for from in [r - 3.6, r - 1.5]:
+		s = duel({"arena": 3})
+		put(s, 0, mid + Vector3(from, 0, 0))
+		run(s, 0.5)
+		for i in 45: press(s, 0, 0, Vector2(1, 0))
+		ok((s.players[0].deaths == 1) == (from == r - 3.6), "late from %.1f m" % from)
+	s = duel({"arena": 3})
+	put(s, 0, mid)
+	for i in 50: press(s, 0, 0, Vector2(0, 1))
+	ok(s.players[0].deaths == 1, "no way back from the middle")
+	# thrown in
+	s = duel({"arena": 3})
+	put(s, 0, mid + Vector3(-r - 1.9, 0, 0), PI / 2)
+	put(s, 1, mid + Vector3(-r - 0.9, 0, 0))
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[0].holding == 1, "grabbed beside the hole")
+	press(s, 0, Defs.B_THROW)
+	s.players[0].pos = Vector3(40, 0, 44)
+	var n := 0
+	while s.players[1].state != St.SWIM and n < 60: s.step(); n += 1
+	ok(s.players[1].state == St.SWIM and s.players[1].hp == 100, "a throw reaches the water, which is soft")
+	var at := s.players[1].pos
+	ok(not s._hurt(s.players[1], 0, 0, Vector3(9, 0, 0), ItemDef.Effect.STUN, 1.0, 1) or s.players[1].state == St.SWIM, "nobody hits swimmers")
+	s.players[0].pos = at + Vector3(0.9, 0, 0); s.players[0].yaw = -PI / 2; s.players[0].cd.grab = 0.0
+	press(s, 0, Defs.B_GRAB)
+	ok(s.players[0].holding == -1, "or lifts them")
+	s.players[0].pos = Vector3(40, 0, 44)
+	run(s, 1.6)
+	ok(s.players[1].state == St.DEAD and s.players[0].kos == 1 and s.scores[0] == 1, "the thrower gets the point")
+	# who carries somebody in: both swim
+	s = duel({"arena": 3})
+	put(s, 0, mid + Vector3(-r - 1.9, 0, 0), PI / 2)
+	put(s, 1, mid + Vector3(-r - 0.9, 0, 0))
+	press(s, 0, Defs.B_GRAB)
+	s.players[0].pos = mid + Vector3(-2, 0, 0)
+	run(s, 0.6)
+	ok(s.players[0].state == St.SWIM and s.players[1].state == St.SWIM and s.players[0].holding == -1, "both have to swim")
+	# invincible: does not freeze before that is over
+	s = duel({"arena": 3})
+	put(s, 0, mid)
+	s.players[0].invincible_t = 2.5
+	run(s, 2.2)
+	ok(s.players[0].state == St.SWIM, "the invincible do not freeze")
 	run(s, 0.5)
-	ok(s.players[0].hp < 100, "quicksand hurts")
+	ok(s.players[0].state == St.DEAD, "until that is over")
+	# the client: runs in, turns, swims, climbs out
+	s = duel({"arena": 3})
+	var me := s.players[0]
+	put(s, 0, mid + Vector3(-r - 2, 0, 0.4))
+	var pred := Predictor.new(a)
+	pred.correct(s.tick, s.own_snapshot(0), me.yaw)
+	var swam := false
+	for i in 110:
+		var mv := Vector2(1, 0) if i < 31 else Vector2(-0.3, 1)
+		pred.tick(mv, 0)
+		press(s, 0, 0, mv)
+		swam = swam or pred.me.state == St.SWIM
+		if pred.me.pos.distance_to(me.pos) > 0.05 or pred.me.state != me.state: ok(false, "the client swims elsewhere at %d: %.2f m" % [i, pred.me.pos.distance_to(me.pos)]); break
+	ok(swam and me.state == St.NORMAL and me.deaths == 0, "in and out, on both sides the same")
+	# bots
+	var list := []
+	for i in 12: list.append({"name": "B%d" % i, "chr": i, "team": i % 2, "peer": 0, "difficulty": i % 3})
+	s = MatchSim.new({"arena": 3, "seed": 5}, list)
+	var fell := 0
+	var froze := 0
+	var wet_was := {}
+	for i in 30 * 100:
+		s.events.clear()
+		s.step()
+		for q in s.players:
+			if q.state == St.SWIM and not wet_was.get(q.slot, false): fell += 1
+			wet_was[q.slot] = q.state == St.SWIM
+		for e in s.events: froze += int(e[0] == MatchSim.Ev.KO and a.lake.z > Vector2(e[3].x - mid.x, e[3].z - mid.z).length())
+	ok(froze <= 8, "bots mostly keep dry: %d fell in, %d froze in 100 s" % [fell, froze])
+	print("  hole in the ice: twelve bots, %d fell in, %d froze in 100 s" % [fell, froze])
 
 ## Somebody thrown or walking against the edge of the arena, at any angle and height, never gets past it or stuck in it.
 func _rim(a: Arena) -> void:
@@ -280,8 +493,27 @@ func test_combat() -> void:
 	s = duel()
 	s.players[0].yaw = PI / 2
 	press(s, 0, Defs.B_GRAB)
-	run(s, b.hold_player_max + 0.1)
+	run(s, b.hold_player_max - 0.2)
+	ok(s.players[0].holding == 1, "a carried player who does nothing stays %.1f s" % b.hold_player_max)
+	run(s, 0.3)
 	ok(s.players[0].holding == -1, "held players get free")
+	# Wriggling like mad and blows from friends do not end it before 3 seconds.
+	s = duel({}, 4)
+	put(s, 3, Vector3(50, 0, 50)); put(s, 2, Vector3(52, 0, 50))
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_GRAB)
+	var carried := 0.0
+	while s.players[0].holding == 1 and carried < 9.0:
+		press(s, 1, Defs.B_PUNCH)
+		if int(carried / DT) == 30: s._hurt(s.players[0], 3, 5, Vector3.RIGHT, ItemDef.Effect.NONE, 0.16, 1)
+		carried += DT
+	ok(carried > 2.95 and carried < 3.15, "carried for %.2f s in spite of wriggling and a punch" % carried)
+	s = duel({}, 4)
+	put(s, 3, Vector3(50, 0, 50)); put(s, 2, Vector3(52, 0, 50))
+	s.players[0].yaw = PI / 2
+	press(s, 0, Defs.B_GRAB)
+	s._hurt(s.players[0], 3, 5, Vector3.RIGHT, ItemDef.Effect.STUN, 1.0, 1)
+	ok(s.players[0].holding == -1 and s.players[1].state != St.HELD, "a stunned carrier lets go")
 	# Whoever was grabbed is safe from every other grab for 3 seconds, counted from when they are back on their feet.
 	for thrown in [true, false]:
 		s = duel({}, 4)
@@ -670,7 +902,20 @@ func test_rules() -> void:
 	# environment
 	s = duel()
 	s._hurt(s.players[1], -1, 200, Vector3.ZERO, 0, 0.0, 50)
-	ok(s.scores[0] == 0 and s.scores[1] == 0, "hazard alone gives no point")
+	ok(s.scores[0] == 1 and s.scores[1] == 0 and s.players[0].kos == 0, "whoever falls to a hazard gives the other team a point")
+	s = duel()
+	s._hurt(s.players[1], 0, 5, Vector3.ZERO, 0, 0.0, 1)
+	s._hurt(s.players[1], -1, 200, Vector3.ZERO, 0, 0.0, 50)
+	ok(s.scores[0] == 1 and s.players[0].kos == 1, "one point, not two, if an enemy helped")
+	s = duel()
+	s._hurt(s.players[1], 1, 200, Vector3.ZERO, 0, 0.0, 102)
+	ok(s.scores[0] == 0 and s.scores[1] == 0, "one's own bomb is not a hazard")
+	var royal: Array = range(4).map(func(k): return {"name": "R%d" % k, "chr": k, "team": 0, "peer": k + 1})
+	s = MatchSim.new({"arena": 0, "ffa": true, "seed": 1}, royal)
+	run(s, b.countdown + 0.1)
+	for p in s.players: p.protect = 0.0
+	s._hurt(s.players[2], -1, 200, Vector3.ZERO, 0, 0.0, 50)
+	ok(Array(s.scores.slice(0, 5)) == [1, 1, 0, 1, 0], "in a Royal Rumble everybody else gets it: %s" % s.scores.slice(0, 5))
 	# full matches with ties and overtime
 	s = duel()
 	run(s, 180.2)

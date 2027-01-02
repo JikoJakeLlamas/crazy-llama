@@ -86,9 +86,10 @@ func _open_gate(port: int, max_guests: int) -> Error:
 	add_child(gate)
 	return gate.open(port, max_guests)
 
-## On our own server the website and the game share one address. On Render and itch.io the server is somewhere else.
+## On our own server the website and the game share one address. On Render and itch.io the server is somewhere else, and so it is
+## for a domain of our own that only points to the website on Render: every such domain has to be in this list.
 static func web_address() -> String:
-	if JavaScriptBridge.eval("/(^|\\.)(onrender\\.com|itch\\.(zone|io))$/.test(location.hostname)", true): return ONLINE
+	if JavaScriptBridge.eval("/(^|\\.)(onrender\\.com|itch\\.(zone|io)|thefilipinovirtualassistant\\.com)$/.test(location.hostname)", true): return ONLINE
 	return str(JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play'", true))
 
 func join(address: String, port := PORT, lan := false) -> void:

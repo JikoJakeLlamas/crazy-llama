@@ -3,7 +3,7 @@ extends RefCounted
 ## State of one participant plus the movement step. The client runs the same step() to
 ## predict its own character.
 
-enum St { NORMAL, ATTACK, DODGE, STUN, FREEZE, SLIP, LAUNCH, GETUP, HELD, DEAD }
+enum St { NORMAL, ATTACK, DODGE, STUN, FREEZE, SLIP, LAUNCH, GETUP, HELD, DEAD, SINK, SWIM }
 const R := 0.38
 const H := 1.6
 const DT := 1.0 / 30.0
@@ -49,6 +49,7 @@ var item_uses := 0
 var holding := -1
 var held_by := -1
 var hold_t := 0.0
+var held_for := 0.0
 var grab_immune := 0.0
 var cc_immune := 0.0
 var protect := 0.0
@@ -99,13 +100,16 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 		state_t -= DT
 		if state_t <= 0.0:
 			state_t = 0.0
-			if state != St.LAUNCH and state != St.HELD and state != St.DEAD:
+			if state != St.LAUNCH and state != St.HELD and state != St.DEAD and state != St.SINK and state != St.SWIM:
 				state = St.NORMAL
 	_tire(mv, press, b)
 	if state == St.HELD or state == St.DEAD: return
 	mv = mv.limit_length(1.0)
 	var flat := Vector2(vel.x, vel.z)
 	var s := a.surface_at(pos) if on_floor else 0
+	if s == Arena.Surf.WATER and state != St.SWIM:
+		state = St.SWIM         # whatever one was doing
+		state_t = b.swim_time
 	var control := state == St.NORMAL or state == St.ATTACK
 	if control:
 		if state == St.NORMAL and mv.length() > 0.1:
@@ -127,16 +131,24 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 			flat = flat.move_toward(mv * sp, accel * DT)
 		if press & Defs.B_JUMP and on_floor and energy >= b.jump_energy:
 			energy -= b.jump_energy
-			vel.y = b.jump_velocity
+			vel.y = b.jump_velocity * (b.sand_jump_mul if s == Arena.Surf.QUICKSAND else 1.0)
 			on_floor = false
 	elif state == St.LAUNCH:
 		launch_left -= flat.length() * DT
 		if launch_left <= 0.0: flat = Vector2.ZERO
+	elif state == St.SINK: flat = Vector2.ZERO
+	elif state == St.SWIM:
+		if mv.length() > 0.1: yaw = atan2(mv.x, mv.y)
+		flat = flat.move_toward(mv * b.swim_speed, b.swim_accel * DT)
 	elif state != St.DODGE and on_floor:
 		flat = flat.move_toward(Vector2.ZERO, (5.0 if state == St.SLIP or s == Arena.Surf.ICE else 22.0) * DT)
 	var push := flat
 	if on_floor:
 		if s == Arena.Surf.CONVEYOR: push += a.conveyor(pos)
+		elif s == Arena.Surf.QUICKSAND:
+			# Everybody is dragged to the middle, those who walk away from it are faster.
+			var to := Vector2(a.pit.x - pos.x, a.pit.y - pos.z)
+			push += to.limit_length(lerpf(b.sand_pull_edge, b.sand_pull_middle, minf(1.0, a.sand_depth(pos) / b.sand_middle)))
 		for m in a.movers: push += m.carry(pos, t)
 	# horizontal, in short steps so fast launches cannot tunnel
 	var n := maxi(1, ceili(push.length() * DT / 0.3))
@@ -194,6 +206,11 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 		else:
 			pos.y = ny
 			on_floor = false
+	if state == St.SWIM and a.surface_at(pos) != Arena.Surf.WATER:
+		state = St.NORMAL
+		state_t = 0.0
+		vel.y = b.swim_hop
+		on_floor = false
 
 ## Running empties the bar, everything else fills it. Hands must be free of anything heavy, as for a dodge.
 func _tire(mv: Vector2, press: int, b: Balance) -> void:

@@ -179,7 +179,7 @@ FIXES = {
 LEFT_OUT = ("Arctic sea shelf", "Turquoise river", "Factory foundation")
 CATWALK_END = 45.3      # shortened, so that the ramp in the east has room
 PARTS = {"Motion_Carousel": "spin", "Motion_Swing": "swing", "Motion_Bounce_-13": "pad", "Motion_Icicle_0_0": "spike", "Motion_Conveyor_0": "bars_0", "Motion_Conveyor_1": "bars_1",
-    "Motion_Conveyor_2": "bars_2", "Motion_Conveyor_3": "bars_3", "Motion_Crusher_0": "crusher", "Motion_QuicksandSwirl": "swirl", "Motion_Boulder": "boulder", "Motion_JungleLog": "log", "Motion_Torch_-2_-21": "flame"}
+    "Motion_Conveyor_2": "bars_2", "Motion_Conveyor_3": "bars_3", "Motion_Crusher_0": "crusher", "Motion_Boulder": "boulder", "Motion_JungleLog": "log", "Motion_Torch_-2_-21": "flame"}
 BIG_PICTURE = ("carnival_tower", "temple", "glacier")
 
 def picture(o):

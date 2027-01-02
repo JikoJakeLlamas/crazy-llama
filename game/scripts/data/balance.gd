@@ -24,7 +24,8 @@ extends Resource
 @export var melee_item_range := 1.7
 @export var grab_range := 1.5
 @export var grab_cooldown := 0.6
-@export var hold_player_max := 2.5
+@export var hold_player_min := 3.0       ## Nobody gets free earlier by wriggling, and light hits on the carrier do not help either.
+@export var hold_player_max := 4.5       ## Without any wriggling.
 @export var struggle_per_press := 0.12
 @export var regrab_immunity := 3.0
 @export var flinch_time := 0.16
@@ -92,9 +93,17 @@ extends Resource
 @export var overtime_rate := 2.0
 @export var dropped_life := 15.0
 @export_group("Hazards")
-@export var hazard_light := 5
 @export var hazard_medium := 10
 @export var hazard_cooldown := 1.0
+@export var sand_pull_edge := 0.4        ## Metres a second the quicksand drags towards its middle. Walking in it does 2.4.
+@export var sand_pull_middle := 1.1
+@export var sand_middle := 0.6           ## Swallows whoever is this deep in: 0 is the edge, 1 the very middle.
+@export var sand_sink_time := 2.4        ## Seconds from there until the sand closes over the head.
+@export var sand_jump_mul := 0.62
+@export var swim_time := 1.5             ## Seconds in the icy water until one freezes.
+@export var swim_speed := 3.1            ## Gets one 4.3 metres far before one freezes; the hole is 6.8 from its middle to its edge.
+@export var swim_accel := 14.0
+@export var swim_hop := 4.6              ## Out of the water, onto the ice.
 @export_group("Bots: easy, normal, hard")
 @export var bot_think_time := PackedFloat32Array([0.55, 0.32, 0.18])
 @export var bot_attack_chance := PackedFloat32Array([0.35, 0.65, 0.9])

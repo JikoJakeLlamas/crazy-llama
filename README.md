@@ -39,7 +39,7 @@ Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, rou
 | `game/scripts/net/` | Messages, rooms, reconnection, LAN discovery, client prediction |
 | `game/scripts/view/` | Meshes, character rig, camera, HUD, touch controls, effects, audio |
 | `game/scripts/ui/` | Menus and settings |
-| `game/crazy_llama_vfx/` | The VFX pack (18 effects), without its poop screen: `hud.gd` draws ours. `fx.gd` starts them, `game_view.gd` decides when |
+| `game/crazy_llama_vfx/` | The VFX pack (18 effects, and our own clouds, tornado and quicksand), without its poop screen: `hud.gd` draws ours. `fx.gd` starts them, `game_view.gd` decides when |
 | `game/avatars/` | Converted bodies, hairdos and skin textures. `_light` files are used in matches, the others in close-ups |
 | `game/arenas/`, `game/items/` | The converted arena and item meshes |
 | `game/tools/` | Blender converters, and generators: `make_data.gd` (resets tuning), `import_audio.gd`, `make_icon.tscn` |
@@ -128,8 +128,9 @@ healing potion) and fills the pale stripes on sides the generator never saw.
 2. `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_world.gd -- C:/some/empty/folder`
 
 Lava Island has its own file: run both steps again with `Crazy_Llama_Lava_Island_Animated.blend` and another empty
-folder. The lava itself is drawn by `game/scripts/view/lava.gdshader`; the
-flight of rocks, sparks and smoke is copied from the animation in the file. The rafts keep moving as the rules say, sideways.
+folder. The lava itself is drawn by `game/scripts/view/lava.gdshader`; `eruption.gdshaderinc`
+beside it says where and when a bubble bursts, `drops.gdshader` throws the drops from there. The flight of rocks and sparks is copied
+from the animation in the file. Smoke, steam and mist of every arena come from `plumes.gd`; the graphics card alone moves them. The rafts keep moving as the rules say, sideways.
 
 What everything is made of (steel, planks, snow, moss ...) is decided by the names of the Blender materials: `SURFACE` and `SPECIAL` in `world_from_blend.py`.
 The 16 surfaces are one picture, `game/arenas/surfaces.webp`, drawn by `blender --background --factory-startup --python game/tools/make_surfaces.py -- C:/some/empty/folder/surfaces.png`; step 2 takes it from there.
@@ -148,6 +149,7 @@ The code from before this file was added is in `backup/before-arena-file`.
 - **Update the website:** `./publish-website.sh`. It replaces the branch `website`, which holds only the built files, and Render picks it up.
 - **Update the server:** push to the branch it is built from. Running matches end. Update server, website and apps together.
 - The server's address is `ONLINE` in `game/scripts/net/net.gd`. If it changes, build everything again.
+- A domain of your own for the website must also be in `web_address()` in that file. Otherwise the page looks for the game server at its own address, where there is none.
 - `./build-itch.sh` packs the same website as a zip for itch.io.
 
 ## Online server on a machine of your own
@@ -181,9 +183,12 @@ Options after `--`: `--server --port 7777 --web-port 7780 --rooms 10 --peers 200
 
 - A tie after overtime is a draw. A best-of series that ends level is a draw.
 - Elimination: if time runs out with several left, overtime is played, then it is a draw.
-- A knockout by a hazard counts only if an enemy hit the victim in the last 4 seconds.
+- A knockout by a hazard (hammer, lava, quicksand, icy water and so on) is a point for the enemy who hit the victim in the last 4 seconds. Without one the other team gets the point, in a Royal Rumble everybody else. One's own bomb gives no point.
+- The hole in the ice of Frozen Kingdom: whoever falls or is thrown in cannot be touched, has 1.5 seconds to swim to the edge and freezes otherwise. That is enough for 4.3 metres; the hole is 13.6 wide, so there is no way back from its middle. All numbers are in `balance.gd` (`swim_*`).
 - Teammates cannot hurt each other. Your own explosives hurt you for half and never score.
 - The third quick hit in a row always launches the victim, followed by brief immunity to stuns. This ends stun locks.
+- Carrying somebody lasts 4.5 seconds. Wriggling shortens that, but never below 3 seconds, and light hits on the carrier do not end it earlier either. Whatever takes the carrier off their feet does (`hold_player_min`, `hold_player_max` in `balance.gd`).
+- Quicksand (Wild Jungle) halves the walking speed and drags everybody to its middle, slower than they can walk, so moving gets you out and standing still does not. Its middle swallows: 2.4 seconds later you are knocked out. Whoever threw or pushed you there in the last 4 seconds gets the point. A carried player jumps off in time. Invincible and freshly returned characters are dragged but not swallowed (`sand_...` in `balance.gd`).
 - Whoever was grabbed cannot be grabbed again by anyone for 3 seconds, counted from when they are back on their feet (`regrab_immunity` in `balance.gd`).
 - Energy: running (1.75 times as fast as walking) empties it in 1 second, a jump takes 20% and a dodge 30%, neither is possible with less, 10 seconds without running fill it. Throwing a player takes 60%, and nobody can lift a player with less than that. Lifting and letting go is free, and a new life starts full. No running with heavy items or while carrying someone. All numbers are in `balance.gd` under "Energy".
 - The hit of an enemy knocks a weapon out of the hands. It lands up to 1.7 m away and anyone can take it after 0.45 seconds, with the uses it had left. Potions, shields and the like stay, and so does everything while a shield takes the whole blow (`disarm_chance`, `disarm_distance`, `disarm_wait` in `balance.gd`).

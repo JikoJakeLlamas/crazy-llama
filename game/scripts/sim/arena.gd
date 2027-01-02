@@ -12,7 +12,7 @@ const THICK := 0.64
 const STEP := 0.5
 const NONE := -99.0
 const WALL := 9.0       # nobody and nothing passes the outer wall
-enum Surf { NORMAL, ICE, CONVEYOR, LAVA, QUICKSAND, TRAMPOLINE }
+enum Surf { NORMAL, ICE, CONVEYOR, LAVA, QUICKSAND, TRAMPOLINE, WATER }
 enum Style { FLOOR, BLOCK, RAMP, PILLAR }
 
 ## Anything one can stand on that is not simply a cell: ramps, stairs, platforms, belts, decks.
@@ -70,6 +70,8 @@ var nav := AStar3D.new()
 var safe: Array[Vector3] = []          # validated cells for spawning characters
 var item_spots: Array[Vector3] = []    # about 30 validated pickup locations
 var sky := Color.BLACK
+var pit := Vector4.ZERO               # the quicksand: middle x and z, half the width and half the depth
+var lake := Vector3.ZERO              # the hole in the ice: middle x and z, radius
 var rim := PackedVector2Array()        # nobody and nothing passes this line. Empty: the outer cells are walls.
 var rim_high := PackedVector2Array()   # the same for whoever is up on a deck that reaches further out
 var _core := PackedVector2Array()      # as far as the middle of a character gets
@@ -322,6 +324,8 @@ func _lava() -> void:
 func _frozen() -> void:
 	sky = Color(0.20, 0.38, 0.56)
 	_edge(_points([1,44, 10,55, 30,58, 50,53, 59,39, 57,13, 43,4, 21,1, 3,12, 1,30]), 0.6)
+	lake = Vector3(30.5, 31.5, 6.8)
+	_put(_solid(lake.x, lake.y, lake.z, 0, 0.06, Surf.WATER))        # before the ice, so that it counts first
 	_put(_shape(_points([6,48, 15,53, 30,42, 42,34, 56,22, 56,15, 47,11, 35,21, 20,29, 6,40]), 0.06, Surf.ICE))
 	_put(_shape(_points([14,24, 22,18, 27,7, 17,4, 4,12, 4,25]), 5.4))
 	_put(_shape(_points([39,55, 50,52, 57,39, 50,37, 41,43]), 3.2))
@@ -341,6 +345,7 @@ func _frozen() -> void:
 	_put(_solid(1, 22, 4.0, 0, 7.2))       # a glacier that reaches in
 
 func _jungle() -> void:
+	pit = Vector4(17, 42, 5.45, 4.65)
 	sky = Color(0.10, 0.52, 0.52)
 	var lookout := _oval(51, 15, 6.8, 6.4, 24)
 	_edge(_points([2,43, 10,54, 26,57, 38,53, 46,56, 56,46, 53,34, 59,24, 54,12, 40,6, 26,8, 16,2, 6,11, 2,25]), 0.5,
@@ -355,7 +360,7 @@ func _jungle() -> void:
 	_rail(_points([48,10, 52,9, 56,12]), 3.6)
 	_climb(Vector2(37.44, 23.42), Vector2(45.44, 17.42), 2.4, 3.6, 0.35)
 	_climb(Vector2(53.76, 28.17), Vector2(50.76, 21.17), 2.2, 3.6, 0.35)
-	_put(_shape(_oval(17, 42, 5.45, 4.65), 0.02, Surf.QUICKSAND))
+	_put(_shape(_oval(pit.x, pit.y, pit.z, pit.w), 0.02, Surf.QUICKSAND))
 	_climb(Vector2(37, 19), Vector2(37, 5), 2.75, 3.8, 0.35)
 	var ball := _hazard(Hazard.Kind.ROLLER, 37, 5, 1.55, 1.55, 6.0, 0.0, 15, 10.0, "boulder")
 	ball.x2 = 37.0
@@ -462,6 +467,19 @@ func surface_at(p: Vector3) -> int:
 	if not solids.has(i) and _ground_surf[i] == 0: return 0
 	return _surf_in(i, p.x, p.z) if p.y < ground(p.x, p.z) + 0.15 else 0
 
+## How far somebody on the floor is in the quicksand: 0 outside and at its edge, 1 in the very middle.
+func sand_depth(p: Vector3) -> float:
+	if pit.z == 0.0 or p.y > 0.3: return 0.0
+	return maxf(0.0, 1.0 - Vector2((p.x - pit.x) / pit.z, (p.z - pit.y) / pit.w).length())
+
+## Where nobody should go after an item: in the quicksand and in the water.
+func swallows(p: Vector3) -> bool:
+	return surface_at(p) in [Surf.QUICKSAND, Surf.WATER]
+
+## Also true on the dry sand around it, which is only a picture.
+func on_sand(p: Vector3) -> bool:
+	return pit.z > 0.0 and Vector2((p.x - pit.x) / pit.z, (p.z - pit.y) / pit.w).length() < 1.9
+
 ## Where a belt carries someone who stands on it.
 func conveyor(p: Vector3) -> Vector2:
 	for o: Solid in solids.get(cell(p.x, p.z), []):
@@ -511,7 +529,7 @@ func _mark_danger() -> void:
 	for z in N:
 		for x in N:
 			var s := surf[z * N + x]
-			if s == Surf.LAVA or s == Surf.QUICKSAND:
+			if s in [Surf.LAVA, Surf.QUICKSAND, Surf.WATER]:
 				_each(x - 1, z - 1, 3, 3, func(i, _x, _z): danger[i] = maxi(danger[i], 15))
 
 func node_pos(id: int) -> Vector3:
@@ -526,7 +544,7 @@ func _walkable(id: int) -> bool:
 	var z := i / N + 0.5
 	var above := id >= N * N
 	if above and up[i] == NONE: return false
-	if not above and (g[i] >= WALL or surf[i] == Surf.LAVA or surf[i] == Surf.QUICKSAND): return false
+	if not above and (g[i] >= WALL or surf[i] in [Surf.LAVA, Surf.QUICKSAND, Surf.WATER]): return false
 	var y := up[i] if above else ground(x, z)
 	if not rim.is_empty() and not Geometry2D.is_point_in_polygon(Vector2(x, z), _core_high if y > HIGH else _core): return false
 	if boxed(x, z, y + STEP, 1.1, 0.25): return false

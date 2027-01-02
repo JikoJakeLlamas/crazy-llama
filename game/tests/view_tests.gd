@@ -67,6 +67,9 @@ func _ready() -> void:
 	_moves(g)
 	_countdown(g)
 	await _effects(g, sim)
+	_quicksand()
+	_bath()
+	_whole_colours()
 	g.queue_free()
 	await _menus()
 	print("view: %s" % ("PASS" if fails == 0 else "%d FAILED" % fails))
@@ -425,10 +428,11 @@ func _effects(g: GameView, sim: MatchSim) -> void:
 	g._on_events([[Ev_.PHASE, MatchSim.Phase.PLAY, 60.0, 1, -1, g.wins, g.scores]])
 	for i in g.shown.size(): g.shown[i] = g._cam_at + Vector3(i * 0.2, 0, 0)
 	var at := g._cam_at
-	var cases := {"punch_hit": [Ev_.HIT, 4, 5, 10, 1, at], "kick_hit": [Ev_.HIT, 4, 5, 15, 2, at], "hammer_hit": [Ev_.HIT, 4, 5, 25, 101, at], "fire": [Ev_.HIT, -1, 5, 15, 50, at],
+	var cases := {"punch_hit": [Ev_.HIT, 4, 5, 10, 1, at], "kick_hit": [Ev_.HIT, 4, 5, 15, 2, at], "hammer_hit": [Ev_.HIT, 4, 5, 25, 101, at], "lava_splash": [Ev_.HIT, -1, 5, 15, 50, at],
 		"tnt_explosion": [Ev_.EXPLODE, 3, at], "electric_shock": [Ev_.EXPLODE, 12, at], "ice": [Ev_.EXPLODE, 11, at], "healing": [Ev_.HEAL, 5, 10], "respawn": [Ev_.RESPAWN, 5, at],
 		"pickup": [Ev_.PICKUP, 5, 6, 999], "grab_lift": [Ev_.GRAB, 5, 6], "throw_arc": [Ev_.THROW, 5, 6, -1, 9], "dust_knockback": [Ev_.LAND, 5, at],
-		"poop_splash": [Ev_.STATUS, 5, E.POOP], "sticky_slime": [Ev_.STATUS, 5, E.SLOW]}
+		"poop_splash": [Ev_.STATUS, 5, E.POOP], "sticky_slime": [Ev_.STATUS, 5, E.SLOW],
+		"stink_cloud": [Ev_.EXPLODE, 17, at], "tornado": [Ev_.EXPLODE, 15, at], "poof": [Ev_.BREAK, 12, at]}
 	for id in cases:
 		g.fx.pack.clear_all()
 		g.fx.seen.clear()
@@ -468,6 +472,101 @@ func _effects(g: GameView, sim: MatchSim) -> void:
 	ok(st.fx.seen.has("victory"), "confetti for the winners")
 	st.free()
 	await get_tree().process_frame
+
+## WebP smears streaks over the colours wherever alpha is 0, and in the surfaces alpha only says how worn something is.
+func _whole_colours() -> void:
+	var raw := Pictures.image("res://arenas/surfaces.webp")
+	raw.convert(Image.FORMAT_RGBA8)
+	var data := raw.get_data()
+	var gone := 0
+	for i in range(3, data.size(), 52): gone += int(data[i] == 0)
+	ok(gone == 0, "the colours of the surfaces are complete, %d missing" % gone)
+
+## Somebody wades into the quicksand, goes under and comes back: never floating, never seen below the sand.
+func _quicksand() -> void:
+	var sim := MatchSim.new({"arena": 4, "seed": 2}, [{"name": "A", "chr": 1, "team": 0, "peer": 1}, {"name": "B", "chr": 2, "team": 1, "peer": 2}])
+	var d := sim.full_state()
+	d.slot = 0
+	var g := GameView.new()
+	add_child(g)
+	g.start(d)
+	g.set_process(false)
+	var mid := Vector3(sim.arena.pit.x, 0, sim.arena.pit.y)
+	g._cam_at = mid
+	g.shown[0] = mid; g.shown[1] = mid
+	var draw := func(at: Vector3, st: int, secs: float) -> void:
+		for i in roundi(secs * 30.0): g._animate(1, at, 0.0, st, 1, true, 1.0 / 30.0)
+	g._on_snapshot(sim.shared_snapshot(), sim.own_snapshot(0))
+	var S := SimPlayer.St
+	draw.call(mid + Vector3(9, 0, 0), S.NORMAL, 0.5)
+	ok(g._sunk[1] == 0.0 and g.fx.seen.is_empty(), "dry feet beside the sand")
+	draw.call(mid + Vector3(4.6, 0, 0), S.NORMAL, 0.6)
+	var shallow: float = g._sunk[1]
+	draw.call(mid + Vector3(2.5, 0, 0), S.NORMAL, 0.6)
+	ok(shallow > 0.1 and g._sunk[1] > shallow + 0.1 and g._sunk[1] < 0.6, "the legs go in deeper towards the middle: %.2f, %.2f" % [shallow, g._sunk[1]])
+	ok(g.fx.seen.has("sand_wade") and g.rigs[1].visible, "ripples around the legs")
+	g._on_events([[Ev_.SINK, 1, mid]])
+	draw.call(mid, S.SINK, 1.2)
+	var half: float = g._sunk[1]
+	draw.call(mid, S.SINK, 1.2)
+	ok(half > 0.8 and half < 1.8 and g._sunk[1] > 1.9 and absf(g.rigs[1].position.y + g._sunk[1]) < 0.01, "sinks %.2f m, then %.2f" % [half, g._sunk[1]])
+	ok(g.fx.seen.has("sand_sink") and not g.marks[1].visible, "sand boils around the one who sinks")
+	g._on_events([[Ev_.KO, 1, -1, mid]])
+	ok(g.fx.seen.has("sand_gulp") and g.hud._feed[-1][3], "the sand closes")
+	draw.call(mid, S.DEAD, 0.3)
+	ok(not g.rigs[1].visible, "nobody lies on top of it")
+	g._on_events([[Ev_.RESPAWN, 1, mid + Vector3(12, 0, 0)]])
+	draw.call(mid + Vector3(12, 0, 0), S.NORMAL, 0.1)
+	ok(g.rigs[1].visible and g._sunk[1] < 0.01, "back again, not stuck in the floor")
+	draw.call(mid + Vector3(12, 0, 0), S.NORMAL, 1.0)
+	ok(g.rigs[1].position.y > -0.01, "on solid ground")
+	g.free()
+
+## The hole in the ice: a splash, a swimmer, out again or a block of ice that bursts.
+func _bath() -> void:
+	var sim := MatchSim.new({"arena": 3, "seed": 2}, [{"name": "A", "chr": 1, "team": 0, "peer": 1}, {"name": "B", "chr": 2, "team": 1, "peer": 2}])
+	var d := sim.full_state()
+	d.slot = 0
+	var g := GameView.new()
+	add_child(g)
+	g.start(d)
+	g.set_process(false)
+	var mid := Vector3(sim.arena.lake.x, 0.06, sim.arena.lake.y)
+	g._cam_at = mid
+	g.shown[0] = mid; g.shown[1] = mid
+	g._on_snapshot(sim.shared_snapshot(), sim.own_snapshot(0))
+	var S := SimPlayer.St
+	var draw := func(at: Vector3, st: int, secs: float) -> void:
+		for i in roundi(secs * 30.0): g._animate(1, at, 0.0, st, 1, true, 1.0 / 30.0)
+	var beside := mid + Vector3(10, 0, 0)
+	draw.call(beside, S.NORMAL, 0.3)
+	ok(g._sunk[1] == 0.0 and g.fx.seen.is_empty(), "dry beside the hole")
+	draw.call(mid, S.SWIM, 1.0)
+	ok(g.fx.seen.get("water_splash", 0) == 1 and g.fx.seen.get("swim", 0) >= 3, "one splash, then strokes: %s" % g.fx.seen)
+	ok(g._sunk[1] > 0.7 and g._sunk[1] < 1.2 and g.rigs[1].visible and not g.marks[1].visible, "head above the water")
+	draw.call(beside, S.NORMAL, 0.5)
+	ok(g.fx.seen.has("swim_out") and g._sunk[1] == 0.0 and g.marks[1].visible and not g.rigs[1].iced, "out again, on the ice")
+	draw.call(mid, S.SWIM, 1.5)
+	g._on_events([[Ev_.KO, 1, -1, mid, true]])
+	draw.call(mid, S.DEAD, 0.6)
+	ok(g.rigs[1].iced and g._blocks[1].visible and g.fx.seen.has("freeze_over"), "frozen in a block")
+	var pose: Quaternion = g.rigs[1].skel.get_bone_pose_rotation(Rig.B.ARM_L)
+	draw.call(mid, S.DEAD, 0.6)
+	ok(pose.is_equal_approx(g.rigs[1].skel.get_bone_pose_rotation(Rig.B.ARM_L)) and g.rigs[1].visible, "does not move a finger")
+	ok(g.hud._feed[-1][3] == "froze in the water" and g.hud._feed[-1][4], "the list says so, and that it is a point")
+	draw.call(mid, S.DEAD, 1.5)
+	ok(g.fx.seen.get("ice_burst", 0) == 1 and not g._blocks[1].visible and not g.rigs[1].visible, "the block bursts")
+	g._on_events([[Ev_.RESPAWN, 1, beside]])
+	draw.call(beside, S.NORMAL, 0.1)
+	ok(g.rigs[1].visible and not g.rigs[1].iced and g._sunk[1] == 0.0 and g.rigs[1].rotation.x == 0.0, "thawed")
+	draw.call(mid, S.DEAD, 0.3)
+	ok(not g.rigs[1].iced, "nobody freezes who was not in the water")
+	g.hud._freeze(0.1)
+	ok(not g.hud._frost.visible, "no frost on a dry view")
+	g.pred.ready = true; g.pred.me.state = S.SWIM; g.pred.me.state_t = 0.2
+	g.hud._freeze(0.1)
+	ok(g.hud._frost.visible and g.hud._cold > 0.8, "frost when time runs out")
+	g.free()
 
 ## Every punch and kick reaches forward when it lands, looks different from the others and ends back at rest.
 func _moves(g: GameView) -> void:

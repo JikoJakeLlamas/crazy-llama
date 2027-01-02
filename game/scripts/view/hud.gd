@@ -25,6 +25,8 @@ var note := ""             # connection message
 var _poop := 0.0
 var _poop_t := 0.0     # since it hit
 var _blind := false
+var _frost: ColorRect      # only where there is cold water
+var _cold := 0.0
 var _kos: Array = []      # [world pos, yours, age]
 var _down_t := 0.0     # since you were knocked out
 const KO_LIFE := 1.25
@@ -47,6 +49,7 @@ func _ready() -> void:
 			var c := Color(0.25, 0.28, 0.34)
 			if a.surf[i] == Arena.Surf.LAVA: c = Color(0.95, 0.4, 0.1)
 			elif a.surf[i] == Arena.Surf.QUICKSAND: c = Color(0.75, 0.6, 0.3)
+			elif a.surf[i] == Arena.Surf.WATER: c = Color(0.05, 0.2, 0.45)
 			elif a.surf[i] == Arena.Surf.ICE: c = Color(0.5, 0.75, 0.9)
 			elif a.danger[i]: c = Color(0.42, 0.27, 0.27)
 			if a.up[i] > Arena.NONE: c = Color(0.52, 0.6, 0.72)
@@ -55,6 +58,16 @@ func _ready() -> void:
 			if a.beyond(x + 0.5, z + 0.5, a.up[i]): c = Color.TRANSPARENT
 			img.set_pixel(x, z, c)
 	_map = ImageTexture.create_from_image(img)
+	if a.lake.z > 0.0:
+		_frost = ColorRect.new()
+		_frost.material = ShaderMaterial.new()
+		_frost.material.shader = preload("res://scripts/view/frost.gdshader")
+		_frost.material.set_shader_parameter("cells", load("res://arenas/lava_cells.png"))
+		_frost.mouse_filter = MOUSE_FILTER_IGNORE
+		_frost.show_behind_parent = true
+		_frost.visible = false
+		add_child(_frost)
+		_frost.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	if not _dot:
 		var d := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 		for i in 1024: d.set_pixel(i % 32, i / 32, Color(1, 1, 1, clampf(15.5 - Vector2(i % 32 - 15.5, i / 32 - 15.5).length(), 0.0, 1.0)))
@@ -91,8 +104,9 @@ func ko(pos: Vector3, yours: bool) -> void:
 	if _kos.size() > 5: _kos.pop_front()
 	_kos.append([pos + Vector3.UP * 2.7, yours, 0.0])
 
-func feed(by: int, vic: int) -> void:
-	_feed.append([by, vic, 4.0])
+## `how`: what happened to somebody whom nobody knocked out. `trap`: the others got a point for it.
+func feed(by: int, vic: int, how := "met a hazard", trap := false) -> void:
+	_feed.append([by, vic, 4.0, how, trap])
 	if _feed.size() > 4: _feed.pop_front()
 
 func tip(title: String, hint: String) -> void:
@@ -121,6 +135,7 @@ func _process(dt: float) -> void:
 	var s := game.latest()
 	if s: _update_bars(s, dt)
 	_down_t = _down_t + dt if s and s.state[game.me] & 15 == SimPlayer.St.DEAD else 0.0
+	if _frost: _freeze(dt)
 	var blind := s != null and s.flags[game.me] & 64 != 0 and s.state[game.me] & 15 != SimPlayer.St.DEAD
 	if blind and not _blind: _poop_t = 0.0
 	_blind = blind
@@ -166,6 +181,7 @@ func _write() -> void:
 func _draw() -> void:
 	var s := game.latest()
 	if not s or size.y < 50.0: return
+	var st_me: int = game.pred.me.state if game.pred.ready else s.state[game.me] & 15
 	var u := _unit()
 	_later = []
 	_bars(s, u)
@@ -184,6 +200,7 @@ func _draw() -> void:
 		if game.cam.is_position_behind(k[0]): continue
 		KoBadge.draw(self, game.cam.unproject_position(k[0]) - Vector2(0, k[2] * 14.0 * u), (150 if k[1] else 104) * u, k[2], KO_LIFE)
 	if _poop > 0.0: _splat(u)
+	if st_me == SimPlayer.St.SWIM: _hurry(u)
 	var y := 150 * u
 	for f in _feed:
 		var a: float = minf(1.0, f[2])
@@ -191,7 +208,8 @@ func _draw() -> void:
 			_feed_line(f, y + 62 * u, a, u)
 			y += 25 * u
 			continue
-		var txt: String = "%s  met a hazard" % game.info[f[1]].name
+		var txt: String = "%s  %s" % [game.info[f[1]].name, f[3]]
+		if f[4]: txt += "   +1 %s" % ("FOR EVERYBODY ELSE" if game.ffa else ["RED", "BLUE"][1 - game.info[f[1]].team])
 		var w := Ui.font().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * u)).x
 		_text(Vector2(size.x - w - 24 * u, y + 62 * u), txt, int(15 * u), Color(1, 1, 1, a) if f[1] != game.me else Color(1, 0.9, 0.3, a), false, 4)
 		y += 22 * u
@@ -291,6 +309,28 @@ func _minimap(s: GameView.Snap, u: float) -> void:
 
 func _spot(at: Vector2, r: float, c: Color) -> void:
 	_chart.draw_texture_rect(_dot, Rect2(at - Vector2(r, r), Vector2(r, r) * 2.0), false, c)
+
+## Frost creeps over your view while you swim, and goes away when you are out or a moment after you froze.
+func _freeze(dt: float) -> void:
+	var me: SimPlayer = game.pred.me
+	if game.rigs[game.me].iced and _down_t < 1.6: _cold = move_toward(_cold, 1.0, dt * 3.0)
+	elif game.pred.ready and me.state == SimPlayer.St.SWIM: _cold = maxf(_cold, 1.0 - 0.85 * me.state_t / Defs.bal.swim_time)
+	else: _cold = move_toward(_cold, 0.0, dt * 1.3)
+	_frost.visible = _cold > 0.01
+	if not _frost.visible: return
+	_frost.material.set_shader_parameter("amount", _cold)
+	_frost.material.set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
+
+## A ring around yourself that runs out with the time left in the water.
+func _hurry(u: float) -> void:
+	var at3: Vector3 = game.shown[game.me] + Vector3.UP * 0.1
+	if game.cam.is_position_behind(at3): return
+	var at: Vector2 = game.cam.unproject_position(at3)
+	var left := clampf(game.pred.me.state_t / Defs.bal.swim_time, 0.0, 1.0)
+	var c := Color(1.0, 0.28, 0.22).lerp(Color(0.45, 0.93, 1.0), smoothstep(0.25, 0.75, left))
+	var r := (62.0 + 5.0 * sin(_down_t + game.clock * 22.0) * (1.0 - left)) * u
+	draw_arc(at, r, 0.0, TAU, 48, Color(0.03, 0.10, 0.2, 0.55), 11.0 * u, true)
+	draw_arc(at, r, -PI / 2, -PI / 2 + TAU * left, 48, c, 7.0 * u, true)
 
 ## Poop in your own eyes: the whole view is smeared over. It slides down and thins out as time runs out.
 ## Score, clock and buttons stay readable, the map does not.
