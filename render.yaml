@@ -1,0 +1,16 @@
+# Render Blueprint: the online server. See "Website on itch.io, server on Render" in README.md.
+services:
+  - type: web
+    name: riot-rumble
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    plan: free
+    region: singapore
+    healthCheckPath: /
+    envVars:
+      # The free plan has a tenth of a processor, about one full room.
+      - key: ROOMS
+        value: "3"
+      - key: PEERS
+        value: "60"

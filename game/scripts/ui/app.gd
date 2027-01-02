@@ -80,7 +80,7 @@ func back() -> void:
 		"home": if not Net.web: get_tree().quit()
 		"game": _ask_leave()
 		"lobby", "results": _leave_room()
-		"create": home() if Net.web else lan_screen() if lan else online()
+		"create": home() if Net.web and lan else lan_screen() if lan else online()
 		"characters": _on_room(Net.room) if not Net.room.is_empty() else home()
 		_: home()
 
@@ -165,7 +165,7 @@ func home() -> void:
 	Net.close()
 	lan = false
 	var r := _screen("home", "title")
-	var words: Array[Label] = [Ui.title("CRAZY", 92, Ui.GOLD), Ui.title("LLAMA", 92)]
+	var words: Array[Label] = [Ui.title("RIOT", 92, Ui.GOLD), Ui.title("RUMBLE", 92)]
 	var logo := Control.new()
 	logo.custom_minimum_size = Vector2(430, 196)
 	for i in 2:
@@ -173,8 +173,8 @@ func home() -> void:
 		words[i].position = Vector2(i * 26 - 4, i * 80 - 18)
 	var me := Settings.data
 	var menu := Ui.col([logo, _spacer(),
-		Ui.card("globe", "PLAY ONLINE", "Practise against bots" if Net.web else "Rooms for up to 20 players", Ui.GOLD, online, true),
-		Ui.row([Ui.grow(Ui.card("wifi", "Local Wi-Fi", "No internet needed", Ui.GLASS, lan_screen)), Ui.grow(Ui.card("person", "My Character", "Change your look", Ui.GLASS, characters))], 12),
+		Ui.card("globe", "PLAY ONLINE", "Rooms for up to 20 players", Ui.GOLD, online, true),
+		Ui.row([Ui.grow(Ui.card("bot", "Play Bots", "Just you", Ui.GLASS, _web_room) if Net.web else Ui.card("wifi", "Local Wi-Fi", "No internet needed", Ui.GLASS, lan_screen)), Ui.grow(Ui.card("person", "My Character", "Change your look", Ui.GLASS, characters))], 12),
 		_gap(0, 6)], 12)
 	menu.custom_minimum_size.x = 470
 	menu.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -210,7 +210,6 @@ func _full_screen() -> void:
 # ---------------------------------------------------------------- online
 
 func online() -> void:
-	if Net.web: _web_room(); return
 	lan = false
 	_stop_finder()
 	var r := _screen("online", "lobby")
@@ -228,9 +227,9 @@ func online() -> void:
 		_status.text = "Public rooms"
 		Net.request(Net.C2S.LIST)
 	else:
-		_status.text = "Connecting to %s..." % Settings.data.server
+		_status.text = "Connecting..." if Net.web else "Connecting to %s..." % Settings.data.server
 		Net.player_name = Settings.data.name
-		Net.join(Settings.data.server, Settings.data.port)
+		Net.join(Net.web_address() if Net.web else Settings.data.server, Settings.data.port)
 
 func _expand(c: Control) -> Control:
 	c.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -247,11 +246,12 @@ func _on_connected() -> void:
 func _on_lost(reason: String, retrying: bool) -> void:
 	if retrying:
 		if game: game.hud.note = "Connection lost. Reconnecting..."
+		elif screen == "online" and _status: _status.text = "Waking up the server. This can take a minute..."
 		else: say("Reconnecting...")
 		return
 	if screen == "online":
 		if _status:
-			_status.text = "%s.\nCheck your internet connection, or the server address in Settings." % reason
+			_status.text = "%s.\nCheck your internet connection%s." % [reason, "" if Net.web else ", or the server address in Settings"]
 			_list_box.add_child(Ui.button("Try again", Ui.GLASS, online, 19, 0, "again"))
 		return
 	var was_lan := lan
@@ -280,7 +280,7 @@ func _room_card(title: String, sub: String, m: Dictionary, cb: Callable) -> Butt
 
 # ---------------------------------------------------------------- local Wi-Fi
 
-## The browser preview has no network play, so both buttons open a room with bots.
+## Browsers cannot host or find rooms on the Wi-Fi. They get a match against bots, inside the page.
 func _web_room() -> void:
 	lan = true
 	Net.close()
@@ -343,7 +343,7 @@ func _join_lan(ip: String, port: int, code: String) -> void:
 func create_room() -> void:
 	if not lan and not Net.online(): say("Not connected yet"); return
 	if cfg.name == "": cfg.name = "%s's room" % Settings.data.name
-	_config_screen("PLAY AGAINST BOTS" if Net.web else "CREATE ROOM", "CREATE", func():
+	_config_screen("PLAY AGAINST BOTS" if Net.web and lan else "CREATE ROOM", "CREATE", func():
 		if lan:
 			_stop_finder()
 			Net.player_name = Settings.data.name
@@ -447,7 +447,7 @@ func lobby() -> void:
 	for m in room.members: if m.peer == room.me: mine = m
 	var share := "Code  %s" % room.code
 	if lan: share = "IP  %s" % (", ".join(Net.local_addresses()) if Net.server and not Net.local_addresses().is_empty() else "connected") if Net.server else "Connected to host"
-	if Net.web: share = "Browser preview"
+	if Net.web and lan: share = "Against bots"
 	var facts := Ui.row([Ui.chip(Defs.ARENAS[c.arena], "globe"), Ui.chip("Royal Rumble" if c.ffa else "%d v %d" % [c.size_a, c.size_b], "people"), Ui.chip("One round" if c.best_of == 1 else "Best of %d" % c.best_of, "again")], 8)
 	if c.elimination: facts.add_child(Ui.chip("Out for good", "exit"))
 	facts.add_child(Ui.chip(["Easy", "Normal", "Hard"][c.difficulty] + " bots" if c.bots else "No bots", "bot"))
@@ -633,8 +633,8 @@ func settings() -> void:
 		h.custom_minimum_size = Vector2(200, 40)
 		h.value_changed.connect(func(v): s[k] = v; save.call(); if k == "sfx": Sfx.personal("select"))
 		return h
-	var left := Ui.col([Ui.field("Your name", field.call("name", 14)), Ui.field("Sound effects", slider.call("sfx")), Ui.field("Music", slider.call("music")),
-		Ui.field("Online server address and port", Ui.row([Ui.grow(field.call("server", 64), 3), Ui.grow(field.call("port", 5))]))], 16)
+	var left := Ui.col([Ui.field("Your name", field.call("name", 14)), Ui.field("Sound effects", slider.call("sfx")), Ui.field("Music", slider.call("music"))], 16)
+	if not Net.web: left.add_child(Ui.field("Online server address and port", Ui.row([Ui.grow(field.call("server", 64), 3), Ui.grow(field.call("port", 5))])))
 	var right := Ui.col([Ui.field("Graphics", Ui.choice(["Low", "Medium", "High"], s.quality, func(i): s.quality = i; save.call())),
 		Ui.field("Frames per second", Ui.choice(["30", "60"], 0 if s.fps == 30 else 1, func(i): s.fps = [30, 60][i]; save.call())),
 		Ui.field("Camera shake", Ui.choice(["Off", "On"], int(s.shake), func(i): s.shake = i == 1; save.call())),

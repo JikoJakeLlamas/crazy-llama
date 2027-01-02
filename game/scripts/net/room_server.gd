@@ -50,7 +50,7 @@ func _allow(peer: int, key: String, limit: int) -> bool:
 	p[key] += 1
 	if p[key] > limit * 5 and peer != 1:
 		_log("kicked %d for flooding" % peer)
-		multiplayer.multiplayer_peer.disconnect_peer(peer)
+		Net.kick(peer)
 	return p[key] <= limit
 
 func receive(peer: int, op: int, data: Variant) -> void:

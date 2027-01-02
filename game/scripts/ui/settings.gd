@@ -2,7 +2,7 @@ class_name Settings
 extends RefCounted
 ## Player preferences, saved on the device.
 const PATH := "user://settings.cfg"
-static var data := {"name": "", "server": "127.0.0.1", "port": 7777, "avatar": -1, "sfx": 0.9, "music": 0.5, "quality": 1, "shake": true, "zoom": 1.0, "fps": 60, "pad": {}}
+static var data := {"name": "", "server": Net.ONLINE, "port": 7777, "avatar": -1, "sfx": 0.9, "music": 0.5, "quality": 1, "shake": true, "zoom": 1.0, "fps": 60, "pad": {}}
 
 static func load_all() -> void:
 	if OS.has_feature("web"): data.quality = 0     # browsers draw slower, the player can raise it

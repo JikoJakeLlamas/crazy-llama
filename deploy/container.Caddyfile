@@ -1,0 +1,9 @@
+# Inside the container: one HTTP port for everything. The host in front of it (Render) does the encryption.
+{
+	admin off
+	auto_https off
+}
+:{$PORT} {
+	reverse_proxy /play 127.0.0.1:7780
+	respond / "Riot Rumble server"
+}
