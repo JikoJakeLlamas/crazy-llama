@@ -68,6 +68,10 @@ func test_arena() -> void:
 				if a.nav.has_point(c + 3600): up_nav += 1
 		print("  %s: nav %d, safe %d (%d up), items %d (%d up), upper cells %d/%d reachable, hazards %d, build %d ms" % [a.title, a.nav.get_point_count(), a.safe.size(), up_safe, a.item_spots.size(), ups, up_nav, up_cells, a.hazards.size(), ms])
 		ok(a.g.size() == 3600, "60x60 cells")
+		var now := Arena.new(i, true).ways()
+		var saved: ArenaNav = load("res://arenas/nav_%d.res" % i)
+		ok(now.ids == saved.ids and now.ways == saved.ways and now.safe == saved.safe, a.title + ": saved ways are up to date, else run tools/make_nav.gd")
+		ok(a.ways().ways == now.ways and Array(a.safe) == Array(now.safe), a.title + ": and read as they were written")
 		ok(a.item_spots.size() >= 28, a.title + ": about 30 item spots")
 		ok(ups >= 8, a.title + ": upstairs items")
 		ok(up_nav == up_cells, a.title + ": whole second floor reachable")

@@ -2,17 +2,13 @@ extends SceneTree
 ## Step 2 of 2: turns the raw files of avatars_from_blend.py into res://avatars.
 ## Every part is written twice: whole for close-ups, and "_light" for matches with 20 players.
 ## godot --headless --path game -s res://tools/make_avatars.gd -- RAW_FOLDER      then once: godot --headless --path game --import
-const IMPORT := "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n\n[deps]\n\n[params]\n\ncompress/mode=2\ncompress/high_quality=false\nmipmaps/generate=true\ndetect_3d/compress_to=0\n"
 
 func _init() -> void:
 	var dir: String = OS.get_cmdline_user_args()[0]
 	DirAccess.make_dir_recursive_absolute("res://avatars")
 	for f in DirAccess.get_files_at(dir):
 		if f.ends_with(".png"):
-			var img := Image.load_from_file(dir + "/" + f)
-			img.save_png("res://avatars/" + f)
-			var w := FileAccess.open("res://avatars/%s.import" % f, FileAccess.WRITE)
-			w.store_string(IMPORT)
+			Pictures.store(Image.load_from_file(dir + "/" + f), "res://avatars/%s.webp" % f.get_basename())
 		elif f.ends_with(".json") and not f.ends_with("_rest.json"): _part(dir, f.get_basename())
 	quit()
 
@@ -50,6 +46,7 @@ func _part(dir: String, id: String) -> void:
 	var levels := []
 	for l in im.get_surface_lod_count(0): levels.append([im.get_surface_lod_size(0, l) * (1.0 if "hair" in id else 3.0), im.get_surface_lod_indices(0, l) + tail])
 	for l in levels: p.lods[l[0]] = l[1]
+	round_off(p)
 	var err := ResourceSaver.save(p, "res://avatars/%s.res" % id, ResourceSaver.FLAG_COMPRESS)
 	# The light copy starts at a coarser level and keeps only the vertices that level uses.
 	# Bodies keep more, and lose detail later, because their texture has many seams that smear when triangles get large.
@@ -59,6 +56,31 @@ func _part(dir: String, id: String) -> void:
 	var light := _only(p, levels, from)
 	err += ResourceSaver.save(light, "res://avatars/%s_light.res" % id, ResourceSaver.FLAG_COMPRESS)
 	print("%s: %d vertices, %d triangles, levels %s; light %d vertices, %d triangles; %s" % [id, nv, p.indices.size() / 3, levels.map(func(x): return x[1].size() / 3), light.vertices.size(), light.indices.size() / 3, error_string(err)])
+
+## Numbers with fewer digits pack into half the space. An eighth of a millimetre is not missed.
+static func round_off(p: AvatarPart) -> void:
+	p.vertices = _round(p.vertices, 8192.0)
+	p.normals = _round(p.normals, 256.0)
+	var uvs := p.uvs
+	for i in uvs.size(): uvs[i] = (uvs[i] * 8192.0).round() / 8192.0
+	p.uvs = uvs
+	var weights := p.weights
+	for i in range(0, weights.size(), 4):
+		var most := i
+		var sum := 0.0
+		for k in range(i, i + 4):
+			weights[k] = roundf(weights[k] * 256.0) / 256.0
+			sum += weights[k]
+			if weights[k] > weights[most]: most = k
+		weights[most] += 1.0 - sum
+	p.weights = weights
+	for k in p.shape_move:
+		p.shape_move[k] = _round(p.shape_move[k], 8192.0)
+		p.shape_turn[k] = _round(p.shape_turn[k], 256.0)
+
+static func _round(a: PackedVector3Array, q: float) -> PackedVector3Array:
+	for i in a.size(): a[i] = (a[i] * q).round() / q
+	return a
 
 func _only(p: AvatarPart, levels: Array, from: int) -> AvatarPart:
 	var o := AvatarPart.new()

@@ -62,6 +62,8 @@ var solids := {}                   # cell -> Array[Solid]
 var decks := {}                    # cell -> Array[Solid]
 var boxes := {}                    # cell -> Array[Box]
 var _ground_surf := PackedByteArray()
+var _plain := PackedByteArray()        # 1: nothing in this cell but its ground
+var roomy := PackedFloat32Array()      # highest ground in this cell and the eight around it if all are plain, else a wall
 var hazards: Array[Hazard] = []
 var movers: Array[Mover] = []
 var nav := AStar3D.new()
@@ -90,18 +92,22 @@ static func get_arena(i: int) -> Arena:
 		_cache[i] = Arena.new(i)
 	return _cache[i]
 
-func _init(i: int) -> void:
+## `anew` works out the ways through the arena instead of reading them, for tools/make_nav.gd and the tests.
+func _init(i: int, anew := false) -> void:
 	index = i
 	title = Defs.ARENAS[i] if i < PLAIN else "Plain"
 	var n := N * N
 	g.resize(n); up.resize(n); surf.resize(n); _ground_surf.resize(n); style.resize(n); danger.resize(n); _outside.resize(n)
+	_plain.resize(n); roomy.resize(n)
 	up.fill(NONE)
 	[_factory, _playground, _lava, _frozen, _jungle, _square][i].call()
 	for i2 in n: surf[i2] = _surf_in(i2, i2 % N + 0.5, i2 / N + 0.5)
 	for i2: int in decks:
 		for o: Solid in decks[i2]: up[i2] = maxf(up[i2], o.height(i2 % N + 0.5, i2 / N + 0.5))
+	_mark_plain()
 	_mark_danger()
-	_build_nav()
+	if anew or i >= PLAIN: _build_nav()
+	else: _read_nav(load("res://arenas/nav_%d.res" % i))
 	_pick_item_spots()
 
 # ---------------------------------------------------------------- building helpers
@@ -424,18 +430,22 @@ const NOTHING: Array = []
 
 ## Highest surface a character with feet at y can stand on.
 func floor_at(x: float, z: float, y: float, t: float) -> float:
-	var h := ground(x, z)
+	var i := cell(x, z)
+	var h := g[i] if _plain[i] else ground(x, z)
 	for m in movers:
 		if m.has(x, z, t): h = maxf(h, m.top(t))
-	for o: Solid in decks.get(cell(x, z), NOTHING):
+	if _plain[i]: return h
+	for o: Solid in decks.get(i, NOTHING):
 		var u := o.height(x, z)
 		if u <= y + STEP: h = maxf(h, u)
 	return h
 
 func blocked(x: float, z: float, y: float, height: float, rim_too := true) -> bool:
 	if x < 0.0 or z < 0.0 or x >= N or z >= N: return true
+	var i := int(z) * N + int(x)
+	if _plain[i]: return g[i] > y + STEP
 	if ground(x, z) > y + STEP or boxed(x, z, y + STEP, height - STEP): return true
-	for o: Solid in decks.get(cell(x, z), NOTHING):
+	for o: Solid in decks.get(i, NOTHING):
 		var u := o.height(x, z)
 		if u > y + STEP and u - o.thick < y + height: return true
 	return rim_too and beyond(x, z, y)
@@ -468,8 +478,10 @@ func clear_line(a: Vector3, b: Vector3) -> bool:
 
 func solid(p: Vector3) -> bool:
 	if p.x < 0.0 or p.z < 0.0 or p.x >= N or p.z >= N: return true
+	var i := int(p.z) * N + int(p.x)
+	if _plain[i]: return p.y < g[i]
 	if p.y < ground(p.x, p.z) or boxed(p.x, p.z, p.y, 0.01) or beyond(p.x, p.z, p.y): return true
-	for o: Solid in decks.get(cell(p.x, p.z), NOTHING):
+	for o: Solid in decks.get(i, NOTHING):
 		var u := o.height(p.x, p.z)
 		if p.y < u and p.y > u - o.thick: return true
 	return false
@@ -478,6 +490,18 @@ func is_danger(p: Vector3) -> bool:
 	return p.y * 10.0 < danger[cell(p.x, p.z)]
 
 # ---------------------------------------------------------------- safety, navigation, spawns
+
+## Most of a floor is open. Knowing where saves cheap phones most of the work of every step.
+func _mark_plain() -> void:
+	for i in N * N: _plain[i] = int(not solids.has(i) and not decks.has(i) and not boxes.has(i) and _outside[i] == 0)
+	roomy.fill(WALL)
+	for z in range(1, N - 1):
+		for x in range(1, N - 1):
+			var top := NONE
+			for k in 9:
+				var i := (z + k / 3 - 1) * N + x + k % 3 - 1
+				top = maxf(top, g[i] if _plain[i] else WALL)
+			roomy[z * N + x] = top
 
 func _mark_danger() -> void:
 	for h in hazards:
@@ -514,6 +538,32 @@ func _walkable(id: int) -> bool:
 		for o in [Vector2(0.4, 0), Vector2(-0.4, 0), Vector2(0, 0.4), Vector2(0, -0.4)]:
 			if blocked(x + o.x, z + o.y, y, 1.6, false): return false
 	return true
+
+## Number k (0 to 17) of the cells around one, itself included: each on the ground, then on the deck.
+static func neighbour(id: int, k: int) -> int:
+	return id % (N * N) + (k / 6 - 1) * N + k / 2 % 3 - 1 + (k % 2) * N * N
+
+func _read_nav(from: ArenaNav) -> void:
+	nav.reserve_space(N * N * 2)
+	for id in from.ids:
+		var p := node_pos(id)
+		nav.add_point(id, p, 6.0 if is_danger(p) else 1.0)
+	for i in from.ids.size():
+		for k in 18:
+			if from.ways[i] >> k & 1: nav.connect_points(from.ids[i], neighbour(from.ids[i], k), false)
+	safe.assign(Array(from.safe))
+
+func ways() -> ArenaNav:
+	var to := ArenaNav.new()
+	to.ids = PackedInt32Array(Array(nav.get_point_ids()))
+	to.ids.sort()
+	for id in to.ids:
+		var bits := 0
+		for k in 18:
+			if neighbour(id, k) != id and nav.has_point(neighbour(id, k)) and nav.get_point_connections(id).has(neighbour(id, k)): bits |= 1 << k
+		to.ways.append(bits)
+	to.safe = PackedVector3Array(safe)
+	return to
 
 func _build_nav() -> void:
 	nav.reserve_space(N * N * 2)

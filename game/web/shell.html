@@ -76,6 +76,45 @@ const full = document.getElementById("full");
 full.hidden = !document.fullscreenEnabled;
 full.addEventListener("click", () => document.documentElement.requestFullscreen().catch(() => {}));
 
+// tools/pack-web.js puts a packed copy next to the two large files, so that any plain web host will do. An old browser takes the whole ones.
+const plainFetch = window.fetch.bind(window);
+// Browsers do not keep files this large by themselves, and nobody should pay for them twice. They are kept under the number of
+// the build, which pack-web.js writes here; those of older builds are thrown away.
+const BUILD = "";
+const packed = async name => {
+	const shelf = BUILD && window.caches ? await caches.open("crazy-llama").catch(() => null) : null, key = name + "?" + BUILD;
+	const kept = shelf && await shelf.match(key);
+	if (kept) return kept;
+	const r = await plainFetch(key);
+	if (!shelf || !r.ok || /html/.test(r.headers.get("Content-Type"))) return r;
+	// Kept whole once the last piece has passed. (A clone() of the answer never finishes next to the unpacking.)
+	const pieces = [], keep = async () => {
+		for (const old of await shelf.keys()) if (old.url.includes("/" + name + "?") && !old.url.endsWith("?" + BUILD)) await shelf.delete(old);
+		await shelf.put(key, new Response(new Blob(pieces)));
+	};
+	return new Response(r.body.pipeThrough(new TransformStream({
+		transform(piece, to) { pieces.push(piece.slice()); to.enqueue(piece); },
+		flush() { keep().catch(() => {}); }      // no room on the device: then it is loaded again next time
+	})));
+};
+window.fetch = async (what, how) => {
+	const url = String(what && what.url || what), kind = (url.match(/\.(wasm|pck)$/) || [])[1];
+	if (kind && window.DecompressionStream) {
+		const r = await packed(url.split("/").pop() + ".packed").catch(() => null);
+		if (r && r.ok && !/html/.test(r.headers.get("Content-Type") || "")) return new Response(r.body.pipeThrough(new DecompressionStream("gzip")), { headers: { "Content-Type": kind === "wasm" ? "application/wasm" : "application/octet-stream" } });
+	}
+	return plainFetch(what, how);
+};
+// Godot first prepares every material for lamps, spotlights and light areas too. This game has only a sun, and on Windows those
+// unused programs took 3 to 5 seconds each. A game with lamps must not do this.
+if (window.WebGL2RenderingContext) {
+	const gl = WebGL2RenderingContext.prototype, source = gl.shaderSource;
+	gl.shaderSource = function (shader, text) {
+		if (text.includes("\n#define BASE_PASS") && !text.includes("\n#define DISABLE_LIGHT_OMNI")) text = text.replace("\n", "\n" + ["LIGHT_OMNI", "LIGHT_SPOT", "LIGHT_AREA", "LIGHTMAP"].map(k => "#define DISABLE_" + k + "\n").join(""));
+		return source.call(this, shader, text);
+	};
+}
+
 const $ = s => document.querySelector(s), box = $("#load"), notice = $("#notice");
 // The llama of loading.gd: round strokes [x, y, x, y, width, colour], all outlines first. Every leg is a picture of its own.
 const draw = list => '<svg viewBox="-45 -95 100 100" stroke-linecap="round">' + [5, 0].map(o => list.map(p => `<path d="M${p[0]} ${p[1]}L${p[2]} ${p[3]}" stroke="${o ? "#211433" : p[5]}" stroke-width="${p[4] + o}"/>`).join("")).join("") + "</svg>";

@@ -180,9 +180,10 @@ func results(r: Dictionary) -> void:
 	f.box(Vector3(0, -0.5, 0), Vector3(40, 1, 20), Color(0.27, 0.2, 0.46)).box(Vector3(0, 0.425, -2.6), Vector3(maxf(3, win.size() * 1.15 + 0.8), 0.85, 2.0), Color(0.86, 0.53, 0.12)).box(Vector3(0, 0.8, -1.62), Vector3(maxf(3, win.size() * 1.15 + 0.8), 0.12, 0.06), Color.WHITE)
 	_mesh(f)
 	var colour := func(i: int) -> Color: return Color(1, 0.95, 0.4) if i == r.me else Color.WHITE if r.ffa else Defs.TEAM_COLORS[r.info[i].team].lightened(0.68)
+	var crew := randi_range(6, 14)           # every second winner dances the same dance, in step
 	for k in win.size():
-		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), [1, 2, 3, 4, 5, 6, 6, 6, 6].pick_random(), randf_range(-0.2, 0.2), r.info.size() <= 6)
-		_tag(w, r.info[win[k]].name, colour.call(win[k]), Vector3(0, 1.85 + (0.0 if w.stage == 4 else (k % 2) * 0.3), 0), 150)     # stage 4 jumps
+		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), crew if k % 2 == 0 else randi_range(1, 14), randf_range(-0.2, 0.2), r.info.size() <= 6)
+		_tag(w, r.info[win[k]].name, colour.call(win[k]), Vector3(0, 1.85 + (0.0 if w.stage in [4, 12] else (k % 2) * 0.3), 0), 150)     # stage 4 jumps
 	var n := lose.size()
 	var per := 10
 	var rows := ceili(n / float(per))
@@ -191,7 +192,7 @@ func results(r: Dictionary) -> void:
 		var in_row := mini(per, n - (k / per) * per)
 		var line := k / per
 		var x := (k % per - (in_row - 1) / 2.0) * gap + (0.0 if n < 20 else (line - 0.5) * gap / 2)     # two full rows stand in each other's gaps
-		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -[1, 2, 3, 4, 5, 6, 6, 6].pick_random(), randf_range(-0.5, 0.5), r.info.size() <= 6)
+		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -[1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9].pick_random(), randf_range(-0.5, 0.5), r.info.size() <= 6)
 		p._stage_t = randf() * 2.5      # dancers keep step with each other, but everyone has their own tantrum
 		# The front row has its names on the floor, a row behind it above the heads.
 		if line == rows - 1: _tag(p, r.info[lose[k]].name, colour.call(lose[k]), Vector3(0, 0, 0.95), 118)

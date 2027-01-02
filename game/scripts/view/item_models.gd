@@ -39,7 +39,7 @@ static func hull(v: PackedVector3Array) -> PackedVector3Array:
 static func material() -> StandardMaterial3D:
 	if not _mat:
 		_mat = StandardMaterial3D.new()
-		_mat.albedo_texture = load("res://items/items.png")
+		_mat.albedo_texture = Pictures.take("res://items/items.webp", Settings.data.quality < 2)
 		_mat.albedo_color = Color(0.92, 0.92, 0.94)       # keeps pale parts from burning out in the sun
 		_mat.roughness = 0.6
 		_mat.metallic_specular = 0.35

@@ -7,6 +7,8 @@ enum St { NORMAL, ATTACK, DODGE, STUN, FREEZE, SLIP, LAUNCH, GETUP, HELD, DEAD }
 const R := 0.38
 const H := 1.6
 const DT := 1.0 / 30.0
+const SIDES: Array[Vector2] = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]
+const NO_SIDES: Array[Vector2] = []
 
 var slot := 0
 var peer := 0          # 0 = bot
@@ -140,6 +142,10 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 	for i in n:
 		var dx := push.x * DT / n
 		var dz := push.y * DT / n
+		if a.roomy[Arena.cell(pos.x, pos.z)] <= pos.y + Arena.STEP:     # nothing near to bump into
+			pos.x += dx
+			pos.z += dz
+			continue
 		if dx != 0.0:
 			if _side_blocked(a, pos.x + dx + signf(dx) * R, pos.z, true): flat.x *= -0.4 if state == St.LAUNCH else 0.0; push.x = 0.0
 			else: pos.x += dx
@@ -154,8 +160,7 @@ func step(mv: Vector2, press: int, a: Arena, t: float) -> void:
 			flat -= back * minf(0.0, flat.dot(back)) * (1.4 if state == St.LAUNCH else 1.0)
 			push -= back * minf(0.0, push.dot(back)) * (1.4 if state == St.LAUNCH else 1.0)
 	# ease out of walls after falling along a ledge
-	for k in 4:
-		var o: Vector2 = [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)][k]
+	for o: Vector2 in SIDES if a.roomy[Arena.cell(pos.x, pos.z)] > pos.y + Arena.STEP else NO_SIDES:
 		if a.blocked(pos.x + o.x * R * 0.95, pos.z + o.y * R * 0.95, pos.y, H) and not a.blocked(pos.x - o.x * (R + 0.1), pos.z - o.y * (R + 0.1), pos.y, H):
 			pos.x -= o.x * 0.1
 			pos.z -= o.y * 0.1

@@ -49,6 +49,7 @@ func _init() -> void:
 						v2.append(v[i]); n2.append(n[i]); c2.append(c[i]); uv2.append(uv[i])
 					part[k] = map[i]
 				_save("res://arenas/%s_%d.res" % [id, q], v2, n2, c2, uv2, part)
+	if FileAccess.file_exists(dir + "/surfaces.png"): Pictures.store(Image.load_from_file(dir + "/surfaces.png"), "res://arenas/surfaces.webp", 0.9)
 	for k in 5: _shade(k)
 	quit()
 
@@ -80,7 +81,7 @@ func _shade(k: int) -> void:
 				dark += clampf((high[j] - high[i] - 0.05) / (far * 0.25), 0.0, 1.0)
 				under += roof[j]
 		img.set_pixel(x, z, Color.WHITE * clampf(1.0 - dark / 48.0 * 1.05 - under / 49.0 * 0.30, 0.25, 1.0))
-	_picture(img, "a%d_shade.png" % k, 0)
+	_picture(img, "a%d_shade.png" % k)
 
 func _save(path: String, v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, uv: PackedVector2Array, idx: PackedInt32Array, lods := false) -> void:
 	var a := []
@@ -98,14 +99,14 @@ func _save(path: String, v: PackedVector3Array, n: PackedVector3Array, c: Packed
 
 # ---------------------------------------------------------------- around the arenas
 
-const IMPORT := "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n\n[deps]\n\n[params]\n\ncompress/mode=%d\ncompress/high_quality=false\nmipmaps/generate=true\ndetect_3d/compress_to=0\n"
+const IMPORT := "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n\n[deps]\n\n[params]\n\ncompress/mode=0\ncompress/high_quality=false\nmipmaps/generate=true\ndetect_3d/compress_to=0\n"
 
 func _around(dir: String, k: int) -> void:
 	for name in DirAccess.get_files_at(dir):
 		if not name.begins_with("a%d_" % k): continue
-		if name.ends_with(".png"): _picture(Image.load_from_file(dir + "/" + name), name, 2)
+		if name.ends_with(".png"): Pictures.store(Image.load_from_file(dir + "/" + name), "res://arenas/%s.webp" % name.get_basename())
 		elif name.ends_with(".tex"): _textured(dir + "/" + name, "res://arenas/%s.res" % name.get_basename(), not "trench" in name and not "fall" in name)
-	if k == 2: _picture(_cells(), "lava_cells.png", 0)
+	if k == 2: _picture(_cells(), "lava_cells.png")
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "/a%d_scenery.json" % k))
 	var root := Node3D.new()
 	for q in info.places:
@@ -127,9 +128,10 @@ func _around(dir: String, k: int) -> void:
 	var motion := Image.create_from_data(int(info.steps), kinds.size(), false, Image.FORMAT_RGBAF, FileAccess.get_file_as_bytes(dir + "/a2_motion.bin"))
 	print("motion ", motion.get_size(), " ", error_string(ResourceSaver.save(motion, "res://arenas/a2_motion.res", ResourceSaver.FLAG_COMPRESS)))
 
-func _picture(img: Image, name: String, mode: int) -> void:
+## Masks, not pictures: these stay exact.
+func _picture(img: Image, name: String) -> void:
 	img.save_png("res://arenas/" + name)
-	if not FileAccess.file_exists("res://arenas/%s.import" % name): FileAccess.open("res://arenas/%s.import" % name, FileAccess.WRITE).store_string(IMPORT % mode)
+	if not FileAccess.file_exists("res://arenas/%s.import" % name): FileAccess.open("res://arenas/%s.import" % name, FileAccess.WRITE).store_string(IMPORT)
 
 func _textured(from: String, path: String, lods: bool) -> void:
 	var f := FileAccess.open(from, FileAccess.READ)

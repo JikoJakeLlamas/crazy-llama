@@ -56,13 +56,24 @@ var clip_t := 0.0
 var dances := true       # now and then, while standing around
 var own_clip := false   # clip and clip_t are set from outside
 var _stage_t := 0.0
-const DANCE_FROM := 3.3      # the best bit of the long dance, for someone who stands around
-const DANCE_TIME := 3.6
+## What people do who stand around: motion, first and last second. 3 is a pose made here. While the look is chosen only
+## the quiet poses of _action for 1 to 4 are shown.
+const IDLES := {1: ["Idle_03", 0.3, 4.1], 2: ["Confused_Scratch", 0.5, 4.8], 4: ["Idle", 0.0, 3.9], 5: ["FunnyDancing_01", 3.3, 6.9], 6: ["butt", 0.9, 4.9], 7: ["armpit", 0.1, 3.7],
+	8: ["sleep", 0.1, 5.8], 9: ["chicken", 0.1, 4.6], 10: ["FunnyDancing_03", 0.3, 3.9], 11: ["Idle_02", 0.0, 1.8]}
+const IDLE_BAG := [1, 2, 3, 4, 11, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10]
+## Winners from stage 6 on, losers from -6 on.
+const PARTY := ["FunnyDancing_01", "FunnyDancing_02", "FunnyDancing_03", "Bubble_Dance", "Pod_Baby_Groove", "Victory_Cheer", "Happy_jump_f", "chicken", "Proud_Strut"]
+const SORROW := ["Angry_To_Tantrum_Sit", "sliding_stumble", "sleep", "Confused_Scratch"]
+const TRIP_FROM := 4.4       # before that the one who trips slides down a hill
 var _clip_k := 0.0      # how much of it is mixed in
 var _clip_was := ""
-var _clip_part := 0     # 0 = the whole body, 1 = from the waist up, 2 = hips and legs
+var _clip_part := 0     # 0 = the whole body, 1 = from the waist up, 2 = hips and legs, 3 = all but the place
 var _reel := 9.0        # since a hit, for the stagger
-var _gait := 0          # 1 = waddles like a penguin, drawn anew with every walk
+var _gait := 0          # 0 = plain, 1 = waddles like a penguin, 2 = funky, 3 = proud; drawn anew with every walk
+var _style := 0         # drawn anew with every jump, hit and fall, so that they differ
+var _air := 0.0         # seconds off the floor
+var _ran := 0.0         # seconds of sprinting
+var _tired := 0.0       # how long the legs stay heavy after running until nothing was left
 var _came_from := St.NORMAL
 
 func _init() -> void:
@@ -92,7 +103,7 @@ func set_character(c: int, fine := false) -> void:
 
 # ---------------------------------------------------------------- one-shot reactions
 
-func hurt() -> void: _hurt = 0.45; _squash = 1.0; _reel = 0.0
+func hurt() -> void: _hurt = 0.45; _squash = 1.0; _reel = 0.0; _style = randi()
 func squash() -> void: _squash = 1.0
 func picked() -> void: _pick = 0.0; _squash = 0.6
 func threw() -> void: _throw = 0.0
@@ -111,8 +122,18 @@ func animate(dt: float) -> void:
 	atk_t += dt; _pick += dt; _throw += dt
 	_hurt = maxf(0.0, _hurt - dt)
 	_reel += dt
+	if on_floor or state != St.NORMAL: _air = 0.0
+	else:
+		if _air == 0.0: _style = randi()
+		_air += dt
+	if speed > 6.0 and state == St.NORMAL: _ran += dt; _tired = 0.0
+	else:
+		if _ran > 0.75: _tired = 2.6
+		_ran = 0.0
+		_tired = maxf(0.0, _tired - dt)
 	if state != _last_state:
 		_came_from = _last_state
+		if state == St.DEAD or state == St.SLIP: _style = randi()
 		_last_state = state
 		_state_t = 0.0
 	_state_t += dt
@@ -241,25 +262,51 @@ func _choose_clip(dt: float) -> void:
 	var part := 0
 	var busy := atk_t < 0.45 or _throw < 0.3 or _pick < 0.28
 	var hands := held_item > 0 or holding or poop or dizzy        # the arms have something else to do
-	if stage == 6: clip = "FunnyDancing_01"; clip_t = fposmod(_stage_t, Clip.named(clip).length)
-	elif stage == -6: clip = "Angry_To_Tantrum_Sit"; clip_t = fposmod(_stage_t, Clip.named(clip).length)
+	if stage >= 6: clip = PARTY[stage - 6]; clip_t = fposmod(_stage_t, Clip.named(clip).length)
+	elif stage <= -6:
+		clip = SORROW[-stage - 6]
+		var from := TRIP_FROM if stage == -7 else 0.0
+		clip_t = from + fposmod(_stage_t, Clip.named(clip).length - from)
 	elif stage != 0: pass
 	elif state == St.DEAD:
 		# Flies back, lands on the neck and lies flat. Someone who was thrown is in the air already.
-		clip = "Knock_Down"
-		clip_t = minf(_state_t * 1.6 + (0.5 if _came_from == St.LAUNCH else 0.0), Clip.named(clip).length)
+		var thrown := _came_from == St.LAUNCH
+		match _style % 3:
+			0: clip = "Knock_Down"; clip_t = _state_t * 1.6 + (0.5 if thrown else 0.0)
+			1: clip = "BeHit_FlyUp"; clip_t = _state_t * 1.15 + (0.3 if thrown else 0.0)
+			2: clip = "falling_down"; clip_t = _state_t * 1.7 + (0.7 if thrown else 0.35)
+		clip_t = minf(clip_t, Clip.named(clip).length)
+	elif state == St.SLIP: clip = "falling_down"; clip_t = minf(0.45 + _state_t * 1.9, Clip.named(clip).length)
+	elif state == St.GETUP: clip = "Stand_Up1"; clip_t = lerpf(2.0, 5.3, clampf(_state_t / 0.5, 0.0, 1.0))
 	elif state == St.NORMAL or state == St.STUN:
 		if _reel < 0.5 and not busy and not hands:
-			clip = "Face_Punch_Reaction"; clip_t = 0.62 + _reel * 1.9
+			if _style % 2 == 0: clip = "Face_Punch_Reaction"; clip_t = 0.62 + _reel * 1.9
+			else: clip = "Slap_Reaction"; clip_t = 0.8 + _reel * 2.6
 			part = 1 if speed > 1.0 or not on_floor else 0
+		elif state == St.STUN:
+			if _state_t > 0.3: clip = "Stumble_Walk"; clip_t = fposmod(_state_t * 1.2, Clip.named(clip).length)
+		elif state == St.NORMAL and not on_floor and not busy and not hands:
+			# The rules move the body up and down, the motion only holds it.
+			if _style % 2 == 0: clip = "Regular_Jump"; clip_t = minf(0.60 + _air * 0.9, 1.05)
+			else: clip = "Happy_jump_f"; clip_t = minf(0.72 + _air * 0.8, 1.15)
+			part = 3
 		elif state == St.NORMAL and on_floor and not busy:
 			if speed > 6.0:
-				clip = "Running"; clip_t = fposmod(clip_t + dt * speed * 0.19, Clip.named(clip).length)
+				clip = "Running" if chr % 2 == 0 else "Run_02"; clip_t = fposmod(clip_t + dt * speed * 0.19, Clip.named(clip).length)
 				part = 2 if hands else 0
-			elif speed > 0.4 and _gait == 1 and not hands:
-				clip = "penguin_walk"; clip_t = fposmod(clip_t + dt * 2.2, Clip.named(clip).length)
+			elif speed > 0.4 and dizzy and held_item == 0 and not holding and not poop:
+				clip = "Stumble_Walk"; clip_t = fposmod(clip_t + dt * 1.5, Clip.named(clip).length)
+			elif speed > 0.4 and held_item > 2 and _in_front():
+				clip = "Carry_Heavy_Object_Walk"; clip_t = fposmod(clip_t + dt * 2.0, Clip.named(clip).length)
 				part = 1
-			elif _idle == 5 and not hands: clip = "FunnyDancing_01"; clip_t = DANCE_FROM + _idle_t
+			elif speed > 0.4 and _tired > 0.0 and not hands:
+				clip = "tired"; clip_t = fposmod(clip_t + dt * 1.5, Clip.named(clip).length)
+			elif speed > 0.4 and speed < 2.6 and not hands and _gait != 0:
+				clip = "Sneaky_Walk"; clip_t = fposmod(clip_t + dt * clampf(speed * 1.2, 0.8, 2.6), Clip.named(clip).length)
+			elif speed > 0.4 and _gait > 0 and not hands:
+				clip = ["penguin_walk", "Funky_Walk", "Proud_Strut"][_gait - 1]; clip_t = fposmod(clip_t + dt * 2.0, Clip.named(clip).length)
+				part = 1
+			elif dances and IDLES.has(_idle) and not hands: clip = IDLES[_idle][0]; clip_t = IDLES[_idle][1] + _idle_t
 	if clip == "" and was != "" and busy:
 		# Hand over at once, or the clip would hold back the punch.
 		for b in Clip.BONES: _cur[b] = skel.get_bone_pose_rotation(b).get_euler()
@@ -270,6 +317,11 @@ func _choose_clip(dt: float) -> void:
 	_clip_k = move_toward(_clip_k, 1.0 if clip != "" else 0.0, dt * 9.0)
 	if clip != "": _clip_was = clip; _clip_part = part
 
+## Carries a thing before the chest: not a weapon, and nothing held overhead.
+func _in_front() -> bool:
+	var d := Defs.item(held_item)
+	return d.kind != ItemDef.Kind.MELEE and not d.heavy
+
 ## Mixes the running clip over the pose. The result is where it carries the whole body.
 func _play_clip() -> Vector3:
 	var c := Clip.named(_clip_was)
@@ -279,7 +331,7 @@ func _play_clip() -> Vector3:
 		var upper := b in [B.CHEST, B.HEAD, B.ARM_L, B.FORE_L, B.ARM_R, B.FORE_R]
 		if (_clip_part == 1 and not upper) or (_clip_part == 2 and upper): continue
 		skel.set_bone_pose_rotation(b, skel.get_bone_pose_rotation(b).slerp(c.turn(i, clip_t), k))
-	return c.hips(clip_t) * k if _clip_part != 1 else Vector3.ZERO
+	return c.hips(clip_t) * k if _clip_part == 0 or _clip_part == 2 else Vector3.ZERO
 
 func _flail(k: float) -> void:
 	_set_pose(B.ARM_L, -2.2 + sin(t * 23) * 0.9 * k, 0, 0.7 + cos(t * 19) * 0.5)
@@ -348,7 +400,7 @@ func _locomotion() -> void:
 	# The walk of Llama Town. Swings are a little larger here, because poses are blended over time.
 	var stride := smoothstep(0.2, 1.6, speed)
 	if stride <= 0.0: _gait = -1
-	elif _gait < 0: _gait = 1 if randf() < 0.3 else 0
+	elif _gait < 0: _gait = randi_range(1, 3) if randf() < 0.55 else 0
 	if stride > 0.0:
 		var brisk := clampf(speed / 4.5, 0.5, 1.25)
 		var swing := sin(_phase) * stride
@@ -371,13 +423,15 @@ func _locomotion() -> void:
 	_set_pose(B.CHEST, br * 0.03); _set_pose(B.ARM_L, 0, 0, 0.03 + br * 0.04); _set_pose(B.ARM_R, 0, 0, -0.03 - br * 0.04)
 	_set_pose(B.FORE_L, -0.25); _set_pose(B.FORE_R, -0.25)
 	if t > _idle_at:
-		_idle = randi_range(1, 7 if dances else 4)
-		if _idle > 5: _idle = 5      # dancing is the funniest
+		_idle = IDLE_BAG.pick_random() if dances else randi_range(1, 4)
 		_idle_t = 0.0
-		_idle_at = t + randf_range(4, 9)
+		_idle_at = t + _idle_time() + randf_range(2.5, 6)
 	if _idle > 0:
 		_idle_t += get_process_delta_time()
-		if _idle_t > (DANCE_TIME if _idle == 5 else 1.8): _idle = 0
+		if _idle_t > _idle_time(): _idle = 0
+
+func _idle_time() -> float:
+	return IDLES[_idle][2] - IDLES[_idle][1] if dances and IDLES.has(_idle) else 1.8
 
 func _action() -> Array:
 	var brow := -0.05
@@ -393,7 +447,14 @@ func _action() -> Array:
 			_set_pose(B.CHEST, 0.2 + sin(t * 18) * 0.12); _set_pose(B.HEAD, -0.25); _set_pose(B.ARM_L, -0.7, -0.5); _set_pose(B.ARM_R, -0.7, 0.5); _set_pose(B.FORE_L, -1.2); _set_pose(B.FORE_R, -1.2)
 			eyes = 0.2; mouth = Vector3(1.5, 2.4, 1); brow = -0.2
 		4: _set_pose(B.HEAD, 0, sin(_idle_t * 3.5) * 0.9)
-		5: brow = -0.2; mouth = Vector3(1.4, 2.0 + sin(t * 9) * 0.6, 1)     # dance, see _choose_clip
+		# The rest of these is in _choose_clip, here are the faces.
+		5, 9, 10: brow = -0.2; mouth = Vector3(1.4, 2.0 + sin(t * 9) * 0.6, 1)
+		6: brow = -0.3; eyes = 0.35 if _idle_t > 1.0 and _idle_t < 2.6 else 1.0; mouth = Vector3(1.3, 1.9 if _idle_t > 1.0 and _idle_t < 2.6 else 1.0, 1)
+		7: brow = -0.7 if _idle_t > 1.7 else 0.1; eyes = 0.3 if _idle_t > 1.7 else 0.8; mouth = Vector3(1.2, 2.4 if _idle_t > 1.7 else 1.0, 1)
+		8: # dozes off, wakes with a start
+			var awake := _idle_t > 3.6
+			brow = -0.5 if awake else 0.0; eyes = 1.35 if awake and _idle_t < 5.0 else 1.0 if awake else clampf(1.0 - _idle_t, 0.05, 1.0)
+			mouth = Vector3(1, 2.6 if awake and _idle_t < 4.6 else 1.5 + sin(t * 2.5) * 0.5, 1)
 	var heavy := held_item > 0 and Defs.item(held_item).heavy
 	if holding or (heavy and not Defs.item(held_item).kind == ItemDef.Kind.MELEE and held_item != 2):
 		# Overhead: shaking arms, bent knees and a strained face.
@@ -548,11 +609,16 @@ func _stage_pose() -> Array:
 			_set_pose(B.ARM_L, -2.3, 0, 1.0); _set_pose(B.ARM_R, -2.3, 0, -1.0); _set_pose(B.FORE_L, 0, 0, -1.6 + sin(t * 18) * 0.35); _set_pose(B.FORE_R, 0, 0, 1.6 - sin(t * 18) * 0.35)
 			_set_pose(B.HEAD, 0, 0, sin(t * 6) * 0.3); _set_pose(B.HIPS, 0, 0, sin(t * 6) * 0.15)
 			return [0.5, 0.8, Vector3(1.3, 2.0, 1)]
-		6: return [-0.25, 0.9 if fmod(_stage_t, 3.0) < 2.2 else 0.1, Vector3(1.5, 2.1 + sin(t * 9) * 0.7, 1)]     # the funny dance
+		6, 7, 8, 9, 10, 11, 12, 13, 14: return [-0.25, 0.9 if fmod(_stage_t, 3.0) < 2.2 else 0.1, Vector3(1.5, 2.1 + sin(t * 9) * 0.7, 1)]     # the funny dance
 		-6: # a tantrum: shouts, drops to the floor and kicks
 			var down := fposmod(_stage_t, 8.5)
 			if down > 1.9 and down < 6.3: return [-1.0, 0.1, Vector3(1.6, 3.2 + sin(t * 13) * 0.6, 1)]
 			return [1.0, 0.8, Vector3(1.4, 1.6 + sin(t * 7) * 0.5, 1)]
+		-7: # trips over nothing, gets up, hangs the head
+			return [-1.0, 0.15 if fposmod(_stage_t, 6.9) < 2.5 else 0.5, Vector3(1.3, 2.4 if fposmod(_stage_t, 6.9) < 2.5 else 1.0, 1)]
+		-8: # so bored that the eyes fall shut
+			return [-0.6, 0.06 if fposmod(_stage_t, 6.0) < 3.8 else 1.2, Vector3(1, 1.4, 1)]
+		-9: return [-0.7, 0.8, Vector3(0.9, 1.0, 1)]     # how could that happen?
 		-1: # sitting and crying
 			_lift = -0.42
 			_set_pose(B.LEG_L, -1.5, 0, 0.25); _set_pose(B.LEG_R, -1.5, 0, -0.25); _set_pose(B.CHEST, 0.25 + sin(t * 13) * 0.07); _set_pose(B.HEAD, -0.45)

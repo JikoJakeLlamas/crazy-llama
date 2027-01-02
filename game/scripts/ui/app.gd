@@ -402,7 +402,7 @@ func _arena_card(i: int, cb: Callable) -> Button:
 	mask.add_theme_stylebox_override("panel", Ui.box(Color.WHITE, 16))
 	mask.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
 	var pic := TextureRect.new()
-	pic.texture = load("res://ui/arena_%d.png" % i)
+	pic.texture = Pictures.take("res://ui/arena_%d.webp" % i, false, false)
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	mask.add_child(pic)

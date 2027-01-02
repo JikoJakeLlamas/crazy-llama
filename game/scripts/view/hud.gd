@@ -13,6 +13,14 @@ var _tip_t := 0.0
 var _banner := ""
 var _banner_t := 0.0
 var _map: ImageTexture
+var _head := Control.new()       # clock and scores. Drawn again only when they change, which cheap phones are thankful for
+var _chart := Control.new()      # the small map, drawn ten times a second
+var _sheet: CanvasItem = self    # where _text writes
+var _lines := {}        # [text, size] -> TextLine: names and numbers are set once and drawn many times
+var _later = null       # texts that wait until all bars are drawn: one picture at a time is much less work
+var _shown := []
+var _chart_t := 0.0
+static var _dot: ImageTexture
 var note := ""             # connection message
 var _poop := 0.0
 var _poop_t := 0.0     # since it hit
@@ -47,6 +55,26 @@ func _ready() -> void:
 			if a.beyond(x + 0.5, z + 0.5, a.up[i]): c = Color.TRANSPARENT
 			img.set_pixel(x, z, c)
 	_map = ImageTexture.create_from_image(img)
+	if not _dot:
+		var d := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+		for i in 1024: d.set_pixel(i % 32, i / 32, Color(1, 1, 1, clampf(15.5 - Vector2(i % 32 - 15.5, i / 32 - 15.5).length(), 0.0, 1.0)))
+		d.generate_mipmaps()
+		_dot = ImageTexture.create_from_image(d)
+	for c: Control in [_head, _chart]:
+		c.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+		c.mouse_filter = MOUSE_FILTER_IGNORE
+		add_child(c)
+	_head.draw.connect(func():
+		_sheet = _head
+		if game.latest() and size.y >= 50.0:
+			_later = []
+			_top(_unit())
+			_write()
+		_sheet = self)
+	_chart.draw.connect(func(): if game.latest() and size.y >= 50.0: _minimap(game.latest(), _unit()))
+
+func _unit() -> float:
+	return minf(size.y / 720.0, size.x / 1000.0)
 
 func pop(text: String, pos: Vector3, col: Color, size_ := 1.0) -> void:
 	if _pops.size() > 14: _pops.pop_front()
@@ -99,6 +127,11 @@ func _process(dt: float) -> void:
 	_poop_t += dt
 	_poop = move_toward(_poop, 1.0 if blind else 0.0, dt * (9.0 if blind else 3.0))
 	queue_redraw()
+	var now := [s == null, maxi(0, ceili(game.phase_t)), game.phase, game.round_no, game.scores.duplicate(), game.wins.duplicate(), size]
+	if now != _shown: _shown = now; _head.queue_redraw()
+	_chart.visible = not _blind
+	_chart_t -= dt
+	if _chart_t <= 0.0: _chart_t = 0.1; _chart.queue_redraw()
 
 func _update_bars(s: GameView.Snap, dt: float) -> void:
 	for i in bars.size():
@@ -109,29 +142,48 @@ func _update_bars(s: GameView.Snap, dt: float) -> void:
 		_dead[i] = dead
 
 func _text(at: Vector2, s: String, fs: int, col: Color, center := true, outline := 6) -> void:
-	var f := Ui.font()
-	if center: at.x -= f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2
-	draw_string_outline(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(0.05, 0.05, 0.1, col.a))
-	draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	var key := [s, fs]
+	var line: TextLine = _lines.get(key)
+	if not line:
+		if _lines.size() > 150: _lines.clear()
+		line = TextLine.new()
+		line.add_string(s, Ui.font(), fs)
+		_lines[key] = line
+	if center: at.x -= line.get_line_width() / 2
+	at.y -= line.get_line_ascent()
+	if _later is Array: _later.append([line, at, outline, col]); return
+	var to := _sheet.get_canvas_item()
+	line.draw_outline(to, at, outline, Color(0.05, 0.05, 0.1, col.a))
+	line.draw(to, at, col)
+
+## Writes what has waited: first all dark edges, then all letters.
+func _write() -> void:
+	var to := _sheet.get_canvas_item()
+	for l: Array in _later: l[0].draw_outline(to, l[1], l[2], Color(0.05, 0.05, 0.1, l[3].a))
+	for l: Array in _later: l[0].draw(to, l[1], l[3])
+	_later = null
 
 func _draw() -> void:
 	var s := game.latest()
 	if not s or size.y < 50.0: return
-	var u := minf(size.y / 720.0, size.x / 1000.0)
+	var u := _unit()
+	_later = []
 	_bars(s, u)
+	_write()
 	for p in _pops:
 		if _down_t > 0.0 and p[1].distance_to(game.shown[game.me]) < 4.0: continue      # keeps the middle clear
 		if game.cam.is_position_behind(p[1]): continue
 		var k: float = p[4] / 0.9
 		var at: Vector2 = game.cam.unproject_position(p[1] + Vector3(0, k * 0.9, 0))
 		var grow := minf(1.0, p[4] * 9.0) * (1.0 + 0.25 * sin(minf(1.0, p[4] * 6.0) * PI))
-		_text(at, p[0], int(24 * p[3] * u * grow) + 1, Color(p[2], 1.0 - maxf(0.0, k - 0.6) * 2.5))
+		# The letters keep their size and the sheet grows: every new size of letters has to be painted first.
+		draw_set_transform(at, 0.0, Vector2.ONE * grow)
+		_text(Vector2.ZERO, p[0], int(24 * p[3] * u) + 1, Color(p[2], 1.0 - maxf(0.0, k - 0.6) * 2.5))
+	draw_set_transform(Vector2.ZERO)
 	for k in _kos:
 		if game.cam.is_position_behind(k[0]): continue
 		KoBadge.draw(self, game.cam.unproject_position(k[0]) - Vector2(0, k[2] * 14.0 * u), (150 if k[1] else 104) * u, k[2], KO_LIFE)
 	if _poop > 0.0: _splat(u)
-	_top(u)
-	if not _blind: _minimap(s, u)
 	var y := 150 * u
 	for f in _feed:
 		var a: float = minf(1.0, f[2])
@@ -199,16 +251,16 @@ func _top(u: float) -> void:
 	var secs := maxi(0, ceili(game.phase_t))
 	var c := size.x / 2
 	var ot := game.phase == MatchSim.Phase.OVERTIME
-	draw_style_box(Ui.box(Color(0.08, 0.09, 0.14, 0.8), 14), Rect2(c - 58 * u, 8 * u, 116 * u, 50 * u))
+	_head.draw_style_box(Ui.box(Color(0.08, 0.09, 0.14, 0.8), 14), Rect2(c - 58 * u, 8 * u, 116 * u, 50 * u))
 	_text(Vector2(c, 44 * u), "%d:%02d" % [secs / 60, secs % 60] if game.phase in [1, 2] else "--", int(32 * u), Color(1, 0.35, 0.3) if ot or (secs <= 10 and game.phase == 1) else Color.WHITE, true, 4)
 	if ot: _text(Vector2(c, 78 * u), "OVERTIME", int(16 * u), Color(1, 0.6, 0.2))
 	elif game.best_of > 1: _text(Vector2(c, 78 * u), "Round %d of %d" % [game.round_no, game.best_of], int(15 * u), Color.WHITE)
 	if not game.ffa:
 		for t in 2:
 			var x := c + (-150 if t == 0 else 62) * u
-			draw_style_box(Ui.box(Defs.TEAM_COLORS[t], 14), Rect2(x, 8 * u, 88 * u, 50 * u))
+			_head.draw_style_box(Ui.box(Defs.TEAM_COLORS[t], 14), Rect2(x, 8 * u, 88 * u, 50 * u))
 			_text(Vector2(x + 44 * u, 46 * u), str(game.scores[t]), int(34 * u), Color.WHITE, true, 6)
-			for k in game.wins[t]: draw_circle(Vector2(x + (14 + k * 16) * u, 66 * u), 5 * u, Color(1, 0.85, 0.2))
+			for k in game.wins[t]: _head.draw_circle(Vector2(x + (14 + k * 16) * u, 66 * u), 5 * u, Color(1, 0.85, 0.2))
 	else:
 		# Free-for-all: the leader and you.
 		var best := 0
@@ -221,21 +273,24 @@ func _minimap(s: GameView.Snap, u: float) -> void:
 	var w := 132 * u
 	# Turned 45 degrees so that up on the map is up on the screen.
 	var mid := Vector2(size.x - w * 0.72 - 8 * u, w * 0.72 + 6 * u)
-	draw_set_transform(mid, PI / 4, Vector2.ONE)
-	draw_rect(Rect2(-w / 2 - 3, -w / 2 - 3, w + 6, w + 6), Color(0.05, 0.05, 0.1, 0.7))
-	draw_texture_rect(_map, Rect2(-w / 2, -w / 2, w, w), false, Color(1, 1, 1, 0.8))
+	_chart.draw_set_transform(mid, PI / 4, Vector2.ONE)
+	_chart.draw_rect(Rect2(-w / 2 - 3, -w / 2 - 3, w + 6, w + 6), Color(0.05, 0.05, 0.1, 0.7))
+	_chart.draw_texture_rect(_map, Rect2(-w / 2, -w / 2, w, w), false, Color(1, 1, 1, 0.8))
 	for id in game.pickups:
 		var p: Vector3 = game.pickups[id].pos
-		draw_circle(Vector2(p.x, p.z) / 60.0 * w - Vector2(w, w) / 2, 1.8 * u, Color(1, 0.95, 0.5))
+		_spot(Vector2(p.x, p.z) / 60.0 * w - Vector2(w, w) / 2, 1.8 * u, Color(1, 0.95, 0.5))
 	for i in game.info.size():
 		if s.state[i] & 15 == SimPlayer.St.DEAD: continue
 		var q := game.shown[i]
 		var at := Vector2(q.x, q.z) / 60.0 * w - Vector2(w, w) / 2
 		if i == game.me:
-			draw_circle(at, 5.5 * u, Color.BLACK)
-			draw_circle(at, 4.2 * u, Color.WHITE)
-		else: draw_circle(at, 3.2 * u, Defs.team_color(game.info[i].team, game.ffa) if not game.ffa else Color(1, 0.35, 0.3))
-	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+			_spot(at, 5.5 * u, Color.BLACK)
+			_spot(at, 4.2 * u, Color.WHITE)
+		else: _spot(at, 3.2 * u, Defs.team_color(game.info[i].team, game.ffa) if not game.ffa else Color(1, 0.35, 0.3))
+	_chart.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+
+func _spot(at: Vector2, r: float, c: Color) -> void:
+	_chart.draw_texture_rect(_dot, Rect2(at - Vector2(r, r), Vector2(r, r) * 2.0), false, c)
 
 ## Poop in your own eyes: the whole view is smeared over. It slides down and thins out as time runs out.
 ## Score, clock and buttons stay readable, the map does not.

@@ -11,6 +11,7 @@ The llama, scenery outside the walls, effects, most animations, voices, tunes an
 | Play on this computer | `play.bat` |
 | Play alone against bots | `server.bat`, then `play.bat` > Play Online > Create room |
 | Preview in a browser, bots only | `play-web.bat`, opens http://localhost:8060 |
+| Browser files for a web host | `./build-web.sh`, then upload everything in `build/web/` |
 | Play on local Wi-Fi | Local Wi-Fi > Create LAN room; others open the same screen |
 | Android test build | `build-android.bat`, creates `build/crazy-llama-debug.apk` |
 | Open in the editor | `tools/godot/Godot_v4.8-stable_win64.exe --path game -e` |
@@ -36,7 +37,7 @@ Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, rou
 | `game/scripts/net/` | Messages, rooms, reconnection, LAN discovery, client prediction |
 | `game/scripts/view/` | Meshes, character rig, camera, HUD, touch controls, effects, audio |
 | `game/scripts/ui/` | Menus and settings |
-| `game/crazy_llama_vfx/` | The VFX pack (18 effects) as delivered. `fx.gd` starts them, `game_view.gd` decides when. Its own poop screen is not used, `hud.gd` draws ours |
+| `game/crazy_llama_vfx/` | The VFX pack (18 effects), without its poop screen: `hud.gd` draws ours. `fx.gd` starts them, `game_view.gd` decides when |
 | `game/avatars/` | Converted bodies, hairdos and skin textures. `_light` files are used in matches, the others in close-ups |
 | `game/arenas/`, `game/items/` | The converted arena and item meshes |
 | `game/tools/` | Blender converters, and generators: `make_data.gd` (resets tuning), `import_audio.gd`, `make_icon.tscn` |
@@ -44,12 +45,25 @@ Punches and kicks have 8 looks each (jab, hook, uppercut, spinning backfist, rou
 | `tools/recordings/` | "Impact Sounds" 1.0 by Kenney (kenney.nl), CC0, see `License.txt` there. kenney.nl refuses automated downloads, so the files came from a copy on GitHub (mge372585-png/kenney-audio-packs). All 130 sounds are identical to those in a second copy (Boyquotes/kenney-impact-sounds-for-godot) |
 | `game/scripts/ui/loading.gd` | The running llama between START and the countdown. `App._prepare` does the work in small pieces (`GameView.load_steps`, `draw_steps`) so that it keeps moving, and the server holds the match until every device has sent `LOADED`, at most 20 seconds |
 | `game/web/shell.html` | The web page around the game: fills the window, blocks the browser's own zoom gestures, asks phones to turn sideways, full screen, and the same loading picture (`crazyLoad`), which goes on moving while the browser prepares the graphics |
+| `game/scripts/view/pictures.gd` | Opens the WebP pictures, at half size where nobody sees the difference |
+| `game/scripts/view/ease.gd` | Spares slow devices by itself during a match |
 | `game/scripts/ui/ui.gd`, `icons.gd` | The look of all menus: colours, letters, buttons, cards, choices, icons. The arena pictures are in `game/ui/` |
 | `game/tests/` | Automated tests |
 | `deploy/` | Dockerfile and systemd unit for the online server |
 
 How it works: the server steps the match 30 times a second and sends 20 snapshots a second. Clients send only stick and
 button requests. The local character is predicted with the same movement code and corrected; others are shown 0.1 s in the past.
+
+## Small and light
+
+The game is meant to run on cheap phones with slow internet too. What keeps it so:
+
+- **Pictures** are WebP files that Godot packs as they are (`importer="keep"`). Do not add PNG files with the usual import: on the web each would come twice. Write new ones with `Pictures.store` from a script in `game/tools/`.
+- **Sounds** are stored in QOA, avatars with rounded numbers (`round_off` in `make_avatars.gd`).
+- **The web download** is packed by `tools/pack-web.js` into `index.wasm.packed` and `index.pck.packed`; `shell.html` unpacks them, so the host needs no settings. The page keeps both files on the device (Cache Storage, needs https) until a new build is uploaded, so a second visit downloads almost nothing.
+- **Lamps:** `shell.html` tells Godot that there are no lamps, spotlights or light areas, and `project.godot` allows two. Without that the first visit takes half a minute longer on Windows. Remove it before you add a light other than the sun.
+- **Paths for bots** are worked out beforehand. After a change to an arena in `arena.gd`, run `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_nav.gd`. The arena tests fail until you do.
+- **In a match** text, clock, map and buttons are only drawn again when they change, and all buttons share one picture. When there are still fewer than 36 pictures a second, `ease.gd` first moves the limbs of the others in every second picture, then draws the arena coarser.
 
 ## Tests (Git Bash)
 
@@ -87,9 +101,9 @@ Faces, punches, kicks, throws and most poses are made in `game/scripts/view/rig.
 
 ### Motions from Meshy
 
-Seven motions come from Meshy (`game/clips/clips.json`, played by `game/scripts/view/clip.gd`, chosen in `Rig._choose_clip`): a dance for winners and for people who stand around, a tantrum for losers, a knockdown for a KO, a stagger after a hit, a run, and the arms of a penguin walk that three in ten walks get. "Walking" is converted but not used. Punches, kicks and throws stay in code because they must land on time.
+34 motions come from Meshy (`game/clips/clips.json`, played by `game/scripts/view/clip.gd`, chosen in `Rig._choose_clip`): nine dances for winners (`PARTY`), four ways to lose (`SORROW`), ten things to do while standing around (`IDLES`), and motions for KOs, hits, slipping, getting up, stun, jumps, sprints, silly walks, carrying things and heavy legs after a sprint. "Walking" is converted but not used. Punches, kicks and throws stay in code because they must land on time.
 
-`node game/tools/clips_from_meshy.js <m_rest.json> <rigged character .glb> game/clips/clips.json <motions .glb ...>` adds or replaces motions; `m_rest.json` is written by the avatar converter. The bought files are in `backup/meshy`, which is not in git. One motion serves both bodies.
+`node game/tools/clips_from_meshy.js <m_rest.json> <rigged character .glb> game/clips/clips.json <motions .glb ...>` adds or replaces motions; `m_rest.json` is written by the avatar converter. The bought files are in `backup/meshy`, which is not in git. Motions made from a description (text-to-motion) come as `.fbx` and go through `game/tools/motion_from_fbx.py` in Blender first. One motion serves both bodies.
 The 20 earlier characters and their code are in `backup/before-avatars`.
 
 ## Updating the items
@@ -115,7 +129,7 @@ folder. The lava itself is drawn by `game/scripts/view/lava.gdshader`; the
 flight of rocks, sparks and smoke is copied from the animation in the file. The rafts keep moving as the rules say, sideways.
 
 What everything is made of (steel, planks, snow, moss ...) is decided by the names of the Blender materials: `SURFACE` and `SPECIAL` in `world_from_blend.py`.
-The 16 surfaces are one picture, `game/arenas/surfaces.png`, drawn by `blender --background --factory-startup --python game/tools/make_surfaces.py -- C:/folder/surfaces.png`.
+The 16 surfaces are one picture, `game/arenas/surfaces.webp`, drawn by `blender --background --factory-startup --python game/tools/make_surfaces.py -- C:/some/empty/folder/surfaces.png`; step 2 takes it from there.
 Snow, moss, oil and ash on the floors are `COVER` in `arena_view.gd`.
 
 This replaces only the visible meshes. Floors, ramps, walls and hazards used by the rules are written in `game/scripts/sim/arena.gd`;

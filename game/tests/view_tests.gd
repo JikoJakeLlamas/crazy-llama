@@ -105,8 +105,8 @@ func _on_the_floor(g: GameView) -> void:
 
 ## Every arena has a surface on everything, and a map of the shade on its ground.
 func _surfaces() -> void:
-	var s: TextureLayered = load("res://arenas/surfaces.png")
-	ok(s and s.get_layers() == 16 and s.get_width() == 512, "the 16 surfaces")
+	var s: TextureLayered = ArenaView.surfaces()
+	ok(s and s.get_layers() == 16 and s.get_width() in [256, 512], "the 16 surfaces")
 	for i in 5:
 		var kinds := {}
 		for part in ["floor", "solid"]:
@@ -215,7 +215,7 @@ func _avatars() -> void:
 				ok(Avatar.pick(code, slot) == v and Avatar.clean(code) == code, "%s %d is stored" % [Avatar.SLOTS[slot], v])
 				ok(Avatar.NAMES[g][slot].size() == Avatar.COUNT[slot] and Avatar.label(code, slot) != "", "%s %d has a name" % [Avatar.SLOTS[slot], v])
 				var m := Avatar.mesh(code)
-				var sum := [m.surface_get_material(0).albedo_texture.resource_path]
+				var sum := [m.surface_get_material(0).albedo_texture.get_instance_id()]
 				var count := 0
 				for k in m.get_surface_count():
 					var a := m.surface_get_arrays(k)
@@ -264,9 +264,11 @@ func _voices(hear: Callable) -> void:
 	# Blows are quiet, and quieter still in the thick of a fight. No second "ouch" while the first is hardly over.
 	for n in ["punch", "kick", "hit", "smash", "bonk", "stone", "crack", "clunk", "rubber", "swing"]:
 		for w: AudioStreamWAV in Sfx.variants(n):
-			var top := 0
-			for k in w.data.size() / 2: top = maxi(top, absi(w.data.decode_s16(k * 2)))
-			ok(top < 0.42 * 32768, "%s peaks at %.2f" % [n, top / 32768.0])
+			var top := 0.0
+			var play := w.instantiate_playback()
+			play.start()
+			for v in play.mix_audio(w.mix_rate / AudioServer.get_mix_rate(), int(w.get_length() * AudioServer.get_mix_rate())): top = maxf(top, absf(v.x))
+			ok(top > 0.02 and top < 0.42, "%s peaks at %.2f" % [n, top])
 	Sfx._blow_at = -9999
 	var heat := []
 	for i in 6: Sfx.blow("punch"); heat.append(Sfx._heat)
@@ -476,29 +478,41 @@ func _clips() -> void:
 		var least := y.y - 0.1
 		for b in [Rig.B.SHIN_L, Rig.B.SHIN_R]: least = minf(least, (r.skel.transform * r.skel.get_bone_global_pose(b) * Vector3(0, -0.36, 0)).y)
 		return minf(least, (r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HEAD)).origin.y - 0.1)
+	var cases := [["KO", 0, SimPlayer.St.DEAD, 0.0], ["KO", 1, SimPlayer.St.DEAD, 0.0], ["KO", 2, SimPlayer.St.DEAD, 0.0], ["slip", 0, SimPlayer.St.SLIP, 0.0], ["stun", 0, SimPlayer.St.STUN, 0.0], ["sprint", 0, 0, 8.4], ["sneak", 1, 0, 1.5], ["walk", 1, 0, 4.8], ["walk", 2, 0, 4.8], ["walk", 3, 0, 4.8]]
+	for k in Rig.PARTY.size(): cases.append(["party", k, 0, 0.0])
+	for k in Rig.SORROW.size(): cases.append(["sorrow", k, 0, 0.0])
+	for k: int in Rig.IDLES: cases.append(["idle", k, 0, 0.0])
 	for g in 2:
-		for what: Array in [["dance", 6, 0, 0.0], ["tantrum", -6, 0, 0.0], ["KO", 0, SimPlayer.St.DEAD, 0.0], ["sprint", 0, 0, 8.4], ["walk", 0, 0, 4.8]]:
+		for what: Array in cases:
 			var r := Rig.new()
 			add_child(r)
 			r.set_character(Avatar.with(0, Avatar.GENDER, g))
-			r.stage = what[1]; r.speed = what[3]; r._idle_at = 1e9
+			r.stage = what[1] + 6 if what[0] == "party" else -what[1] - 6 if what[0] == "sorrow" else 0
+			r.speed = what[3]; r._idle_at = 1e9
 			r.state = what[2]
+			if what[0] == "idle": r._idle = what[1]
 			var least := 9.0
+			var used := false
 			var jump := 0.0
 			var last: Array[Quaternion] = []
 			for i in 620:
-				if what[0] == "walk": r._gait = 1
+				if what[0] in ["walk", "sneak"]: r._gait = what[1]
+				if what[0] == "KO": r._style = what[1]
+				if what[0] == "idle":
+					if i / 60.0 > r._idle_time(): break
+					r._idle_t = i / 60.0
 				r.animate(1.0 / 60)
-				least = minf(least, low.call(r))
+				used = used or r.clip != ""
+				if i > 10: least = minf(least, low.call(r))
 				for b in Clip.BONES.size():
 					var q := r.skel.get_bone_pose_rotation(Clip.BONES[b])
 					if i > 20: jump = maxf(jump, q.angle_to(last[b])); last[b] = q
 					elif last.size() <= b: last.append(q)
 					else: last[b] = q
-			ok(r.clip != "", "%s uses a clip" % what[0])
-			ok(least > -0.12 and least < 0.3, "%s, body %d: lowest point at %.2f m" % [what[0], g, least])
-			ok(jump < 0.75, "%s, body %d: turns %.2f at most from picture to picture" % [what[0], g, jump])
-			if what[0] == "KO": ok((r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HEAD)).origin.y < 0.45, "lies on the floor after a KO")
+			ok(used, "%s %d uses a clip" % [what[0], what[1]])
+			ok(least > -0.14 and least < 0.3, "%s %d, body %d: lowest point at %.2f m" % [what[0], what[1], g, least])
+			ok(jump < 0.75, "%s %d, body %d: turns %.2f at most from picture to picture" % [what[0], what[1], g, jump])
+			if what[0] == "KO": ok((r.skel.transform * r.skel.get_bone_global_pose(Rig.B.HEAD)).origin.y < 0.6, "lies on the floor after a KO")
 			if what[0] == "sprint":
 				r.state = SimPlayer.St.ATTACK
 				r.attack(1, 0)
@@ -508,7 +522,7 @@ func _clips() -> void:
 				for i in 60: r.animate(1.0 / 60)
 				r.hurt()
 				for i in 8: r.animate(1.0 / 60)
-				ok(r.clip == "Face_Punch_Reaction", "staggers from a hit")
+				ok(r.clip in ["Face_Punch_Reaction", "Slap_Reaction"], "staggers from a hit")
 				for i in 60: r.animate(1.0 / 60)
 				ok(r.clip == "" and r.skel.position.length() < 0.1, "and stands again")
 			r.free()

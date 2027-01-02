@@ -1,12 +1,10 @@
 extends SceneTree
-## Step 2 of 2: turns the raw files of items_from_blend.py into res://items/01.res to 25.res and items.png.
+## Step 2 of 2: turns the raw files of items_from_blend.py into res://items/01.res to 25.res and items.webp.
 ## godot --headless --path game -s res://tools/make_items.gd -- RAW_FOLDER      then once: godot --headless --path game --import
-const IMPORT := "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n\n[deps]\n\n[params]\n\ncompress/mode=2\ncompress/high_quality=false\nmipmaps/generate=true\ndetect_3d/compress_to=0\n"
 
 func _init() -> void:
 	var dir: String = OS.get_cmdline_user_args()[0]
-	Image.load_from_file(dir + "/items.png").save_png("res://items/items.png")
-	if not FileAccess.file_exists("res://items/items.png.import"): FileAccess.open("res://items/items.png.import", FileAccess.WRITE).store_string(IMPORT)
+	Pictures.store(Image.load_from_file(dir + "/items.png"), "res://items/items.webp")
 	for t in range(1, 26):
 		var f := FileAccess.open("%s/%02d.raw" % [dir, t], FileAccess.READ)
 		var nv := f.get_32()

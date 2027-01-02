@@ -65,11 +65,13 @@ static func rest(code: int) -> PackedVector3Array:
 	return part(body_name(code), false).rest
 
 ## `clean` skin takes no shadows: in a close-up those of single locks look like stains on the face.
-static func material(texture: String, clean := false) -> StandardMaterial3D:
-	var key := texture + ("+" if clean else "")
+## Players are small in a match, so half the picture is enough there; `fine` is for close-ups.
+static func material(texture: String, clean := false, fine := true) -> StandardMaterial3D:
+	var half: bool = not fine and Settings.data.quality < 2
+	var key := texture + ("+" if clean else "") + ("-" if half else "")
 	if not _materials.has(key):
 		var m := StandardMaterial3D.new()
-		m.albedo_texture = load("res://avatars/%s.png" % texture)
+		m.albedo_texture = Pictures.take("res://avatars/%s.webp" % texture, half)
 		m.albedo_color = Color(0.88, 0.855, 0.885) if clean else Color(0.86, 0.86, 0.89)     # keeps white shirts and skin from burning out in the sun
 		m.texture_repeat = false      # the lowest rows would mix with the top of the picture
 		m.roughness = 0.75
@@ -89,9 +91,9 @@ static func mesh(code: int, fine := false) -> ArrayMesh:
 	if _meshes.size() > 80: _meshes.clear()
 	var g := "f" if pick(code, GENDER) == 1 else "m"
 	var m := ArrayMesh.new()
-	_surface(m, part(body_name(code), fine), code, material("%s_skin%d" % [g, pick(code, SKIN)], fine))
+	_surface(m, part(body_name(code), fine), code, material("%s_skin%d" % [g, pick(code, SKIN)], fine, fine))
 	var hair := pick(code, HAIR)
-	if hair > 0: _surface(m, part("%s_hair%02d" % [g, hair], fine), 0, material("%s_hair%02d" % [g, hair]))
+	if hair > 0: _surface(m, part("%s_hair%02d" % [g, hair], fine), 0, material("%s_hair%02d" % [g, hair], false, fine))
 	_meshes[key] = m
 	return m
 

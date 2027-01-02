@@ -23,6 +23,8 @@ var _stick := -1
 var _origin := Vector2.ZERO
 var _finger := Vector2.ZERO
 var _press := 0
+var _glass := Ui.box(Color(0.075, 0.06, 0.155, 0.62), 14)
+var _drawn := []        # what the last picture showed
 var _flash := {}
 var _buttons: Array = []     # [label, bit, centre, radius, colour, icon]
 var touch := false
@@ -185,26 +187,50 @@ func _process(dt: float) -> void:
 		if _flash[k] <= 0.0: _flash.erase(k)
 	if game.pred: _keep_running(dt)
 	_refresh()
-	queue_redraw()
+	var p := game.pred.me if game.pred else null
+	var now := [touch, _flash.duplicate(), _stick, _finger, _origin, size, _buttons, _zooms, Settings.data.zoom, running, p.tired if p else false, roundi(p.energy * 60.0) if p else 0]
+	if now != _drawn: _drawn = now; queue_redraw()     # only when something looks different
 
 func _draw() -> void:
 	if size.y < 50.0: return
 	var u := minf(size.y / 720.0, size.x / 1000.0)
 	if _stick >= 0 or touch: _draw_stick(u)
+	for z in _zooms: draw_style_box(_glass, Rect2(z[2] - Vector2(26, 26), Vector2(52, 52)))
 	for z in _zooms:
 		var full: bool = Settings.data.zoom >= GameView.ZOOM_MAX if z[1] > 1.0 else Settings.data.zoom <= GameView.ZOOM_MIN
-		draw_style_box(Ui.box(Color(0.075, 0.06, 0.155, 0.62), 14), Rect2(z[2] - Vector2(26, 26), Vector2(52, 52)))
-		draw_texture_rect(Icons.tex(z[0]), Rect2(z[2] - Vector2(12, 12), Vector2(24, 24)), false, Color(1, 1, 1, 0.35 if full else 1.0))
+		_put(z[0], Rect2(z[2] - Vector2(12, 12), Vector2(24, 24)), Color(1, 1, 1, 0.35 if full else 1.0))
 	if not touch:
 		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
 		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
 		return
 	for i in _buttons.size(): _draw_button(_buttons[i], i == 0, u)
+	for i in _buttons.size(): _label(_buttons[i], i == 0, u)
+
+## All pictures of the pad on one sheet, so that the graphics card gets them in one go.
+static var _sheet: ImageTexture
+static var _place := {}        # name -> where it is on the sheet
+static func sheet() -> ImageTexture:
+	if _sheet: return _sheet
+	var im := Image.create(1024, 1024, false, Image.FORMAT_RGBA8)
+	var at := Vector2i(10, 10)
+	var names: Array = ART.keys() + ["plus", "minus", "punch", "kick", "grab", "dodge", "run", "jump", "throw", "drop", "smash", "use", "fire", "heal"]
+	for n: String in names:
+		var p := Icons.image("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'>%s</svg>" % ART[n], 3.0) if ART.has(n) else Icons.image(Icons.line(n), 4.0)
+		if at.x + p.get_width() > 1014 or (n == "plus"): at = Vector2i(10, at.y + (320 if ART.has(n) or n == "plus" else 112))
+		im.blit_rect(p, Rect2i(Vector2i.ZERO, p.get_size()), at)
+		_place[n] = Rect2(at, p.get_size())
+		at.x += p.get_width() + 16
+	im.generate_mipmaps()
+	_sheet = ImageTexture.create_from_image(im)
+	return _sheet
+
+func _put(n: String, where: Rect2, c := Color.WHITE) -> void:
+	draw_texture_rect_region(sheet(), where, _place[n], c)
 
 ## A picture of ART around `at`; its circle of 40 in 50 gets the radius `rad`.
 func _art(n: String, at: Vector2, rad: float, c := Color.WHITE) -> void:
 	var half := Vector2.ONE * rad * 1.25
-	draw_texture_rect(Icons.svg(n, "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'>%s</svg>" % ART[n], 3.0), Rect2(at - half, half * 2.0), false, c)
+	_put(n, Rect2(at - half, half * 2.0), c)
 
 ## The main button is filled with its colour, the others are dark glass with a coloured rim. Pressed, a button
 ## lights up, gives way and sends out a ring.
@@ -228,7 +254,12 @@ func _draw_button(b: Array, main: bool, u: float) -> void:
 	# The picture, with its name in small letters below.
 	var wide: float = rad * 0.98
 	var up := Vector2(0, -rad * 0.17)
-	draw_texture_rect(Icons.tex(b[5]), Rect2(at + up - Vector2.ONE * wide / 2.0, Vector2.ONE * wide), false)
+	_put(b[5], Rect2(at + up - Vector2.ONE * wide / 2.0, Vector2.ONE * wide))
+
+## The names come last, all at once.
+func _label(b: Array, main: bool, u: float) -> void:
+	var at: Vector2 = b[2]
+	var rad: float = b[3] * (1.0 - 0.1 * sin(PI * sqrt(_flash.get(b[1], 0.0) / PRESS)))
 	var fs := int((19 if main else 14) * u)
 	var w := Ui.font().get_string_size(b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	draw_string(Ui.font(), at + Vector2(-w / 2.0, rad * (0.64 if main else 0.68)), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.95))

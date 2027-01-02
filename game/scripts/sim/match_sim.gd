@@ -227,7 +227,8 @@ func _step_player(p: SimPlayer) -> void:
 	_hazards(p)
 
 func _timers(p: SimPlayer) -> void:
-	for k in p.cd: p.cd[k] = maxf(0.0, p.cd[k] - DT)
+	for k in p.cd:
+		if p.cd[k] > 0.0: p.cd[k] = maxf(0.0, p.cd[k] - DT)
 	# Does not run out while you fly or lie on the ground, so a throw leaves you the full time on your feet.
 	if p.state != St.LAUNCH and p.state != St.GETUP: p.grab_immune -= DT
 	p.cc_immune -= DT; p.protect -= DT; p.hazard_cd -= DT
@@ -257,6 +258,7 @@ func _separate() -> void:
 			var b := players[j]
 			if b.state == St.DEAD or b.state == St.HELD: continue
 			var dx := b.pos.x - a.pos.x
+			if dx > 0.7 or dx < -0.7: continue
 			var dz := b.pos.z - a.pos.z
 			var d2 := dx * dx + dz * dz
 			if d2 > 0.49 or absf(a.pos.y - b.pos.y) > 1.2: continue
@@ -693,7 +695,8 @@ func _hazards(p: SimPlayer) -> void:
 		p.hazard_cd = bal.hazard_cooldown
 		_hurt(p, -1, bal.hazard_light, Vector3.ZERO, E.NONE, 0.0, 51)
 		return
-	if arena.danger[Arena.cell(p.pos.x, p.pos.z)] * 0.1 + 0.7 < p.pos.y: return
+	var near := arena.danger[Arena.cell(p.pos.x, p.pos.z)]
+	if near == 0 or near * 0.1 + 0.7 < p.pos.y: return
 	for h in arena.hazards:
 		if h.touches(p.pos, time):
 			p.hazard_cd = bal.hazard_cooldown

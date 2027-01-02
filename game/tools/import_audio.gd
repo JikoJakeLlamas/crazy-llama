@@ -9,8 +9,9 @@ func _init() -> void:
 	for dir in ["sounds", "music"]:
 		for f in DirAccess.get_files_at(build + dir):
 			if f.get_extension() != "wav": continue
-			# Music is long, so it is stored in QOA, a fifth of the size. It loops as a whole (loop mode 2 = forward).
-			var how := {"compress/mode": 2, "edit/loop_mode": 2, "edit/loop_begin": 0, "edit/loop_end": -1} if dir == "music" else {}
+			# Everything is stored in QOA, a fifth of the size. Music loops as a whole (loop mode 2 = forward).
+			var how := {"compress/mode": 2}
+			if dir == "music": how.merge({"edit/loop_mode": 2, "edit/loop_begin": 0, "edit/loop_end": -1})
 			var w := AudioStreamWAV.load_from_file(build + dir + "/" + f, how)
 			var stem := f.get_basename()
 			if not w or w.get_length() < 0.02: push_error("cannot read " + f); quit(1); return

@@ -1,5 +1,5 @@
 """Draws the 16 surfaces of the arenas (steel, planks, snow, moss ...) and writes them as one picture of 4 x 4 squares.
-blender --background --factory-startup --python make_surfaces.py -- OUTPUT.png
+blender --background --factory-startup --python make_surfaces.py -- RAW_FOLDER/surfaces.png     (then make_world.gd)
 Each square is 4 x 4 metres and repeats without a seam. Red and green: the slope, blue: how bright (128 = as the arena is coloured),
 alpha: how worn. Nothing is photographed or downloaded; everything is worked out here."""
 import bpy, math, sys

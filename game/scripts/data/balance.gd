@@ -93,7 +93,6 @@ extends Resource
 @export_group("Hazards")
 @export var hazard_light := 5
 @export var hazard_medium := 10
-@export var hazard_heavy := 15
 @export var hazard_cooldown := 1.0
 @export_group("Bots: easy, normal, hard")
 @export var bot_think_time := PackedFloat32Array([0.55, 0.32, 0.18])

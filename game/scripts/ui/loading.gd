@@ -44,16 +44,11 @@ func _init() -> void:
 func arena(index: int, sub: String) -> void:
 	_title = Defs.ARENAS[index].to_upper()
 	_sub = sub
-	_picture = load("res://ui/arena_%d.png" % index)
+	_picture = Pictures.take("res://ui/arena_%d.webp" % index, false, false)
 	if _page and _told == "":
-		var picture := "data:image/jpeg;base64," + Marshalls.raw_to_base64(_plain(_picture.get_image()).save_jpg_to_buffer(0.85))
+		var picture := "data:image/webp;base64," + Marshalls.raw_to_base64(FileAccess.get_file_as_bytes("res://ui/arena_%d.webp" % index))
 		JavaScriptBridge.eval("crazyLoad.show(%s, %s, %s, %s)" % [JSON.stringify(_title), JSON.stringify(_sub), JSON.stringify(picture), JSON.stringify(TIPS)])
 		_told = "shown"
-
-static func _plain(im: Image) -> Image:
-	if im.is_compressed(): im.decompress()
-	im.convert(Image.FORMAT_RGB8)
-	return im
 
 func _words() -> String:
 	return "Waiting for the others" if waiting else "Loading  %d%%" % roundi(shown * 100.0)

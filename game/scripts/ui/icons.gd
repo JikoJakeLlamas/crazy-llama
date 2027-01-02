@@ -38,15 +38,22 @@ const SHAPES := {
 }
 static var _made := {}
 
+static func line(n: String) -> String:
+	return "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#fff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % SHAPES[n]
+
 static func tex(n: String) -> Texture2D:
-	return svg(n, "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#fff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % SHAPES[n], 4.0)
+	return svg(n, line(n), 4.0)
+
+static func image(code: String, scale: float) -> Image:
+	var im := Image.new()
+	if im.load_svg_from_string(code, scale) != OK: push_error("bad picture: " + code); im = Image.create(96, 96, false, Image.FORMAT_RGBA8)
+	im.fix_alpha_edges()
+	return im
 
 ## Any other vector picture, made once and kept under the name `n`.
 static func svg(n: String, code: String, scale: float) -> Texture2D:
 	if not _made.has(n):
-		var im := Image.new()
-		if im.load_svg_from_string(code, scale) != OK: push_error("icon " + n); im = Image.create(96, 96, false, Image.FORMAT_RGBA8)
-		im.fix_alpha_edges()
+		var im := image(code, scale)
 		im.generate_mipmaps()
 		_made[n] = ImageTexture.create_from_image(im)
 	return _made[n]

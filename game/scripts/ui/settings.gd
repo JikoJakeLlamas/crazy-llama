@@ -22,11 +22,14 @@ static func save_all() -> void:
 	for k in data: c.set_value("s", k, data[k])
 	c.save(PATH)
 
+## How much the game spares this device, 0 to 3. Found out during a match, see Ease.
+static var spare := 0
+
 static func apply(vp: Viewport) -> void:
 	Engine.max_fps = data.fps
 	var q: int = data.quality
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
-	vp.scaling_3d_scale = [0.75, 0.9, 1.0][q]
+	vp.scaling_3d_scale = [0.75, 0.9, 1.0][q] * [1.0, 1.0, 0.8, 0.65][spare]
 	Sfx.set_volumes(data.sfx, data.music)
 
 static func emitters() -> int:

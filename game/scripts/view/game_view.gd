@@ -62,6 +62,9 @@ const CAM_DIR := Vector3(0.4055, 0.8192, 0.4055)   # 55 degrees down, looking no
 static var _mark_shader: Shader
 
 var loaded := false
+var _ease := Ease.new()
+var _turn := 0                    # counts pictures
+var _missed := PackedFloat32Array()
 var _early := []                  # events that arrived while the match was still being prepared
 var _early_snap := []
 var _held: Array[Resource] = []   # keeps what was loaded ahead until it is used
@@ -96,9 +99,12 @@ func load_steps(d: Dictionary) -> Array[Callable]:
 		pred.me.slot = me
 		_lights()
 		_camera_ready())
-	for f in ["surfaces.png", "lava_cells.png"]: s.append(_hold.bind("res://arenas/" + f))
+	s.append(func(): _held.append(ArenaView.surfaces()))
+	s.append(_hold.bind("res://arenas/lava_cells.png"))
 	for f in ResourceLoader.list_directory("res://arenas"):
-		if f.begins_with("a%d_" % d.arena): s.append(_hold.bind("res://arenas/" + f))
+		if f.begins_with("a%d_" % d.arena) and not f.ends_with(".webp"): s.append(_hold.bind("res://arenas/" + f))
+	for f in DirAccess.get_files_at("res://arenas"):
+		if f.begins_with("a%d_" % d.arena) and f.ends_with(".webp"): s.append(func(): _held.append(ArenaView.picture(d.arena, f.get_basename().substr(3))))
 	s.append(func():
 		view = ArenaView.new()
 		add_child(view)
@@ -109,12 +115,14 @@ func load_steps(d: Dictionary) -> Array[Callable]:
 		add_child(fx)
 		fx.setup(Settings.emitters()))
 	shown.resize(info.size())
+	_missed.resize(info.size())
 	for i in info.size(): s.append(_add_rig.bind(i))
 	for t in range(1, 26): s.append(func(): ItemModels.mesh(t))
 	s.append(func(): ItemModels.flying(2); ItemModels.puddle())
 	for p in d.pickups: s.append(_add_pickup.bind(p[0], p[1], p[2]))
 	s.append(func(): HealthBar.texture())
 	for down in [false, true]: s.append(func(): KoBadge.texture(down))
+	s.append(func(): TouchPad.sheet())
 	s.append(_add_screen)
 	return s
 
@@ -326,6 +334,8 @@ func latest() -> Snap:
 
 func _process(dt: float) -> void:
 	if snaps.is_empty(): return
+	if loaded and _ease.count(dt): Settings.apply(get_viewport())
+	_turn += 1
 	clock += dt
 	var at := clock - DELAY
 	var a: Snap = snaps[0]
@@ -391,6 +401,11 @@ func _animate(i: int, p: Vector3, yaw: float, st: int, fl: int, ground: bool, dt
 	marks[i].position = Vector3(p.x, floor_y + 0.04, p.z)
 	marks[i].rotation.y = yaw
 	if not cam.is_position_in_frustum(p + Vector3.UP * 0.8): return     # off-screen characters are not animated
+	if Settings.spare > 0 and i != me:
+		_missed[i] += dt
+		if (_turn + i) % 2: return
+		dt = _missed[i]
+		_missed[i] = 0.0
 	r.speed = lerpf(r.speed, minf(Vector2(v.x, v.z).length(), 9.0), 1.0 - exp(-14.0 * dt))
 	r.on_floor = ground
 	if i == me and st == St.LAUNCH and r.state != St.LAUNCH: Sfx.voice("yell", info[me].chr)     # up, up and away

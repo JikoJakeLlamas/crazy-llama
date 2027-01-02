@@ -35,7 +35,7 @@ func setup(arena: Arena) -> void:
 	_mat.shader = _shader("arena")
 	_mat.set_shader_parameter("tone", TONE[a.index])
 	if a.index == 2: _mat.set_shader_parameter("molten", true)
-	_mat.set_shader_parameter("surfaces", load("res://arenas/surfaces.png"))
+	_mat.set_shader_parameter("surfaces", surfaces())
 	_mat.set_shader_parameter("clouds", load("res://arenas/lava_cells.png"))
 	_mat.set_shader_parameter("shade", load("res://arenas/a%d_shade.png" % a.index))
 	_mat.set_shader_parameter("worn", WORN[a.index])
@@ -77,6 +77,12 @@ func setup(arena: Arena) -> void:
 			glow.material_override = _lava
 			add_child(glow)
 	for h in a.hazards: _hazard(h)
+
+static func surfaces() -> Texture2DArray:
+	return Pictures.layers("res://arenas/surfaces.webp", 4, Settings.data.quality == 0)
+
+static func picture(arena_: int, kind: String) -> Texture2D:
+	return Pictures.take("res://arenas/a%d_%s.webp" % [arena_, kind], Settings.data.quality == 0)
 
 ## Each comes in two kinds: with the light and shadow of Godot, and for Low graphics with a light of its own.
 static func _shader(name_: String) -> Shader:
@@ -142,7 +148,7 @@ func _surroundings() -> void:
 	var look := ShaderMaterial.new()
 	look.shader = _shader("sea")
 	look.set_shader_parameter("cells", load("res://arenas/lava_cells.png"))
-	look.set_shader_parameter("surfaces", load("res://arenas/surfaces.png"))
+	look.set_shader_parameter("surfaces", surfaces())
 	look.set_shader_parameter("kind", [0, 1, 0, 2, 3][a.index])
 	look.set_shader_parameter("deep", [Color(0.17, 0.20, 0.24), Color(0.30, 0.50, 0.33), Color.BLACK, Color(0.07, 0.22, 0.40), Color(0.06, 0.50, 0.52)][a.index])
 	look.set_shader_parameter("light", [Color(0.34, 0.38, 0.43), Color(0.44, 0.64, 0.38), Color.BLACK, Color(0.35, 0.62, 0.80), Color(0.62, 0.92, 0.86)][a.index])
@@ -164,7 +170,7 @@ func _surroundings() -> void:
 			if not looks.has(kind):
 				looks[kind] = ShaderMaterial.new()
 				looks[kind].shader = _shader("prop")
-				looks[kind].set_shader_parameter("picture", load("res://arenas/a%d_%s.png" % [a.index, kind]))
+				looks[kind].set_shader_parameter("picture", picture(a.index, kind))
 			mi.material_override = looks[kind]
 		if kind == "gear":
 			mi.set_meta("rest", mi.transform)
@@ -192,7 +198,7 @@ func _volcano() -> void:
 		if not looks.has(kind):
 			looks[kind] = ShaderMaterial.new()
 			looks[kind].shader = _shader("volcano")
-			looks[kind].set_shader_parameter("picture", load("res://arenas/a2_%s.png" % kind))
+			looks[kind].set_shader_parameter("picture", picture(2, kind))
 		mi.material_override = looks[kind]
 	_motion = load("res://arenas/a2_motion.res")
 	var kinds: PackedInt32Array = scenery.get_meta("kinds")

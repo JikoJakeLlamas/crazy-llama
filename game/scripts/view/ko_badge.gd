@@ -20,7 +20,13 @@ static func _star(x: float, y: float, r: float, turn: float) -> String:
 		d += "%s%.1f %.1f" % ["M" if i == 0 else "L", x + sin(q) * r * (1.0 if i % 2 == 0 else 0.45), y - cos(q) * r * (1.0 if i % 2 == 0 else 0.45)]
 	return d + "Z"
 
+static var _made := {}
+
 static func texture(down: bool) -> Texture2D:
+	if not _made.has(down): _made[down] = _make(down)
+	return _made[down]
+
+static func _make(down: bool) -> Texture2D:
 	var c := ["#ff2e4d", "#a3123f", "#ffd23c", "#ff8a1f"] if down else ["#ff9a1a", "#f0461e", "#fff3a6", "#ffc81f"]
 	var letters := "<g transform='translate(58 65) rotate(-7 72 33) scale(.81)'>%s</g>"
 	var word := ""

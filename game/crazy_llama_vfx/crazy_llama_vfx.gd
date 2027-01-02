@@ -3,16 +3,10 @@ extends Node3D
 ## Original mobile-friendly stylized VFX. One pooled MultiMesh per primitive.
 ## World-space visuals only. Keep damage, collision, status and score in gameplay code.
 
-const COPY_OVERLAY = preload("res://crazy_llama_vfx/poop_overlay.gd")
 const EFFECTS: Array[String] = [
 	"tnt_explosion","rocket_trail","hammer_hit","punch_hit","kick_hit","poop_splash",
 	"sticky_slime","stun","electric_shock","fire","ice","healing","respawn",
 	"pickup","dust_knockback","victory","grab_lift","throw_arc"
-]
-const LABELS: Array[String] = [
-	"TNT explosion","Rocket smoke trail","Hammer impact","Punch impact","Kick impact","Poop splatter",
-	"Sticky slime","Stun stars","Electric shock","Fire hazard","Ice burst","Healing aura","Respawn",
-	"Item pickup","Knockback dust","Victory confetti","Grab / lift","Thrown item trail"
 ]
 const GOLD := Color("#ffce43")
 const WHITE := Color("#fff9dc")
@@ -37,7 +31,7 @@ var meshes: Dictionary = {}
 var batches: Dictionary = {}
 var active: Array[Dictionary] = []
 var statuses: Array[Dictionary] = []
-var overlay: Control
+
 var dropped_particles: int = 0
 var initialized: bool = false
 
@@ -365,22 +359,6 @@ func start_status(target: Node3D, effect: String, seconds: float, interval: floa
 	if statuses.size() < 64:
 		statuses.append({"target":weakref(target),"effect":effect,"left":maxf(0.0,seconds),"interval":maxf(0.08,interval),"timer":0.0,"offset":offset})
 
-func stop_status(target: Node3D, effect: String) -> void:
-	for i in range(statuses.size()-1,-1,-1):
-		if statuses[i].target.get_ref() == target and statuses[i].effect == effect:
-			statuses.remove_at(i)
-
-func show_poop_screen(seconds: float = 1.8, seed_value: int = 0) -> void:
-	# Only call for local victim after server confirms hit.
-	if not is_instance_valid(overlay):
-		var layer := CanvasLayer.new()
-		layer.name = "Local_Poop_Overlay"
-		layer.layer = 20
-		add_child(layer)
-		overlay = COPY_OVERLAY.new()
-		layer.add_child(overlay)
-	overlay.splatter(seconds,seed_value)
-
 func clear_all() -> void:
 	active.clear()
 	statuses.clear()
@@ -410,6 +388,8 @@ func _instance(p: Dictionary) -> Dictionary:
 	color.a *= (1.0-smoothstep(0.50,1.0,u))
 	return {"kind":p.kind,"transform":Transform3D(basis,pos),"color":color}
 
+var _still := false      # nothing to show, and that has been drawn
+
 func advance(delta: float) -> void:
 	setup()
 	for i in range(statuses.size()-1,-1,-1):
@@ -427,6 +407,8 @@ func advance(delta: float) -> void:
 		active[i].age += delta
 		if active[i].age >= active[i].life:
 			active.remove_at(i)
+	if active.is_empty() and _still: return
+	_still = active.is_empty()
 	var counts: Dictionary = {}
 	for key in batches: counts[key] = 0
 	for part in active:
