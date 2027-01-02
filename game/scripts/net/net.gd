@@ -234,9 +234,16 @@ func _snap(shared: PackedByteArray, own: PackedByteArray) -> void:
 func _handle(op: int, data: Variant) -> void:
 	match op:
 		S2C.WELCOME:
+			# Another token: the server has given the seat away while the connection was gone. Otherwise the player would
+			# sit in a lobby where no button does anything.
+			var lost := room if token != "" and data.token != token else {}
 			token = data.token
 			_retry = 0
+			if not lost.is_empty(): room = {}
 			connected.emit()
+			if not lost.is_empty():
+				room_left.emit("The connection was lost")
+				if not is_lan: request(C2S.JOIN, {"code": lost.code, "pass": lost.cfg.pass})      # in again, if the room is still there
 		S2C.LIST: rooms_listed.emit(data)
 		S2C.ROOM:
 			room = data

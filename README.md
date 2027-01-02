@@ -77,6 +77,7 @@ The game is meant to run on cheap phones with slow internet too. What keeps it s
 | `./run-net-test.sh` | Server and three clients over UDP, including a cut connection and return |
 | `./shots.sh <folder> menus` or `match 0 6 touch` | Screenshots and frame rate |
 | Godot `--headless --path game res://tests/view_tests.tscn` | Personal-only hit audio, sounds, countdown, models, every customize choice, every menu on twelve window sizes, zooming, results screen |
+| `./run-ui-test.sh` | Clicks through every menu with real matches in between: against bots, as a Wi-Fi host, online as host and as guest. Two at a time is fine: add `web`, `lan` or `online` |
 
 On real phones, still to do: 2 to 20 devices on a hotspot and on a router, 20-player LAN host load, heat after 20 minutes,
 overtime with many explosions, switching between Wi-Fi and mobile data during a match, notches, and locking the host's screen.

@@ -13,6 +13,7 @@ var last_result := {}
 var toast: Label
 var loading: Loading      # between START and the countdown
 var _pending_code := ""
+var _own_name := ""       # the name this device gave the room
 var _list_box: VBoxContainer
 var _status: Label
 var _timer := Timer.new()
@@ -47,8 +48,14 @@ func _ready() -> void:
 	Net.rooms_listed.connect(_on_rooms)
 	Net.room_updated.connect(_on_room)
 	Net.room_locked.connect(_ask_pass)
-	Net.room_left.connect(func(why): if why != "": say(why); home() if lan else online())
-	Net.failed.connect(func(m): say(m); _stop_loading())
+	Net.room_left.connect(func(why):
+		if why != "": say(why)
+		if lan: home()
+		else: online())
+	Net.failed.connect(func(m):
+		say(m)
+		_stop_loading()
+		if screen == "saving": screen = "edit")
 	Net.match_started.connect(_on_match)
 	home()
 	await _drawn(3)
@@ -87,7 +94,8 @@ func back() -> void:
 		"game": _ask_leave()
 		"lobby", "results": _leave_room()
 		"create": home() if Net.web and lan else lan_screen() if lan else online()
-		"characters": _on_room(Net.room) if not Net.room.is_empty() else home()
+		"edit", "saving": lobby()
+		"characters": _enter_room() if not Net.room.is_empty() else home()
 		_: home()
 
 func say(m: String) -> void:
@@ -348,7 +356,9 @@ func _join_lan(ip: String, port: int, code: String) -> void:
 
 func create_room() -> void:
 	if not lan and not Net.online(): say("Not connected yet"); return
-	if cfg.name == "": cfg.name = "%s's room" % Settings.data.name
+	# The room is called after the player, unless the player has given it another name.
+	if cfg.name == "" or cfg.name == _own_name: cfg.name = "%s's room" % Settings.data.name
+	_own_name = cfg.name if cfg.name == "%s's room" % Settings.data.name else ""
 	_config_screen("PLAY AGAINST BOTS" if Net.web and lan else "CREATE ROOM", "CREATE", func():
 		if lan:
 			_stop_finder()
@@ -362,7 +372,7 @@ func create_room() -> void:
 		else: Net.request(Net.C2S.CREATE, cfg))
 
 func _config_screen(title: String, action: String, done: Callable) -> void:
-	var r := _screen("create", "lobby")
+	var r := _screen("create" if Net.room.is_empty() else "edit", "lobby")      # "edit": the settings of the room one is in
 	var name_ := LineEdit.new()
 	name_.text = cfg.name
 	name_.max_length = 24
@@ -499,14 +509,18 @@ func _arena_card(i: int, cb: Callable) -> Button:
 
 func _on_room(room: Dictionary) -> void:
 	if room.is_empty(): return
-	if screen == "game" or screen == "characters": return
+	if screen in ["game", "characters", "edit"]: return      # the lobby shows the news later
 	if screen == "results":
 		_fill_results_buttons()
 		return
-	var first := screen != "lobby" and screen != "saving"
+	if screen == "lobby" or screen == "saving": lobby()
+	else: _enter_room()
+
+## Into the lobby, and the others see the name and the look of now.
+func _enter_room() -> void:
 	lobby()
 	# After the screen change, because a LAN host receives the answer inside this call.
-	if first: Net.request(Net.C2S.SET, {"chr": Settings.data.avatar, "name": Settings.data.name})
+	Net.request(Net.C2S.SET, {"chr": Settings.data.avatar, "name": Settings.data.name})
 
 func lobby() -> void:
 	var room := Net.room
