@@ -21,6 +21,7 @@ func _ready() -> void:
 	Settings.data.quality = 0 if "low" in a else 1
 	Settings.apply(get_viewport())
 	if "uncapped" in a:
+		app.set_process(false)
 		Engine.max_fps = 0
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Net.failed.connect(func(m): print("net error: ", m))

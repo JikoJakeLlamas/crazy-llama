@@ -67,6 +67,10 @@ func _fit() -> void:
 	var base := units(Vector2(w.size) / maxf(0.25 if OS.has_feature("web") else 1.0, scale))
 	if w.content_scale_size != base: w.content_scale_size = base
 
+func _process(_dt: float) -> void:
+	var fps := Settings.pace(loading != null, game != null)
+	if Engine.max_fps != fps: Engine.max_fps = fps
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST: back()
 
@@ -636,7 +640,7 @@ func settings() -> void:
 	var left := Ui.col([Ui.field("Your name", field.call("name", 14)), Ui.field("Sound effects", slider.call("sfx")), Ui.field("Music", slider.call("music")),
 		Ui.field("Online server address and port", Ui.row([Ui.grow(field.call("server", 64), 3), Ui.grow(field.call("port", 5))]))], 16)
 	var right := Ui.col([Ui.field("Graphics", Ui.choice(["Low", "Medium", "High"], s.quality, func(i): s.quality = i; save.call())),
-		Ui.field("Frames per second", Ui.choice(["30", "60"], 0 if s.fps == 30 else 1, func(i): s.fps = [30, 60][i]; save.call())),
+		Ui.field("Frames per second (30 keeps a phone cool)", Ui.choice(["30", "60"], 0 if s.fps == 30 else 1, func(i): s.fps = [30, 60][i]; save.call())),
 		Ui.field("Camera shake", Ui.choice(["Off", "On"], int(s.shake), func(i): s.shake = i == 1; save.call())),
 		Ui.field("Buttons on the screen", Ui.button("Place, size, opacity", Ui.GLASS, controls, 18, 0, "sliders"))], 16)
 	r.add_child(Ui.col([_header("SETTINGS"), Ui.row([Ui.grow(Ui.panel(left)), Ui.grow(Ui.panel(right))], 16)], 16))

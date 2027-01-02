@@ -105,6 +105,15 @@ window.fetch = async (what, how) => {
 	}
 	return plainFetch(what, how);
 };
+// The screens of phones have two to four times the pixels this game needs. Drawing all of them only makes the phone hot, so there
+// the short side gets 720, the browser enlarges the picture, and everything stays as large as it was.
+if (matchMedia("(pointer: coarse)").matches) {
+	const real = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+	if (real && real.get && real.configurable) Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => {
+		const all = real.get.call(window);
+		return Math.min(all, Math.max(1, 720 / Math.max(1, Math.min(innerWidth, innerHeight))));
+	} });
+}
 // Godot first prepares every material for lamps, spotlights and light areas too. This game has only a sun, and on Windows those
 // unused programs took 3 to 5 seconds each. A game with lamps must not do this.
 if (window.WebGL2RenderingContext) {
@@ -113,6 +122,9 @@ if (window.WebGL2RenderingContext) {
 		if (text.includes("\n#define BASE_PASS") && !text.includes("\n#define DISABLE_LIGHT_OMNI")) text = text.replace("\n", "\n" + ["LIGHT_OMNI", "LIGHT_SPOT", "LIGHT_AREA", "LIGHTMAP"].map(k => "#define DISABLE_" + k + "\n").join(""));
 		return source.call(this, shader, text);
 	};
+	// Once per picture this is asked, and the answer took until the graphics chip had finished everything. isEnabled knows it at once.
+	const ask = gl.getParameter;
+	gl.getParameter = function (what) { return what === this.SCISSOR_TEST ? this.isEnabled(what) : ask.call(this, what); };
 }
 
 const $ = s => document.querySelector(s), box = $("#load"), notice = $("#notice");

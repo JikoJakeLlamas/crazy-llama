@@ -64,7 +64,7 @@ The game is meant to run on cheap phones with slow internet too. What keeps it s
 - **The web download** is packed by `tools/pack-web.js` into `index.wasm.packed` and `index.pck.packed`; `shell.html` unpacks them, so the host needs no settings. The page keeps both files on the device (Cache Storage, needs https) until a new build is uploaded, so a second visit downloads almost nothing.
 - **Lamps:** `shell.html` tells Godot that there are no lamps, spotlights or light areas, and `project.godot` allows two. Without that the first visit takes half a minute longer on Windows. Remove it before you add a light other than the sun.
 - **Paths for bots** are worked out beforehand. After a change to an arena in `arena.gd`, run `tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path game -s res://tools/make_nav.gd`. The arena tests fail until you do.
-- **In a match** text, clock, map and buttons are only drawn again when they change, and all buttons share one picture. When there are still fewer than 36 pictures a second, `ease.gd` first moves the limbs of the others in every second picture, then draws the arena coarser.
+- **In a match** text, clock, map and buttons are only drawn again when they change, and all buttons share one picture. On phones a browser draws at most 720 pixels on the short side (`shell.html`) and 30 pictures a second unless the player chooses 60 (`settings.gd`): both are against heat. When there are still fewer than 36 pictures a second, `ease.gd` first moves the limbs of the others in every second picture, then draws the arena coarser.
 
 ## Tests (Git Bash)
 

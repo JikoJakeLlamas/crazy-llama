@@ -116,11 +116,13 @@ func title() -> void:
 	llama.position = Vector3(1.8, 0.4, -0.5)
 	llama.rotation.y = -0.25
 	add_child(llama)
-	_person(_look([0, 1, 5, 0, 0, 0, 0, 0]), Vector3(-0.1, 0, 1.7), -1, 0.2)
-	_person(Settings.data.avatar, Vector3(1.4, 0, 2.3), 6, -0.1)          # you, in front
-	_person(_look([0, 3, 9, 3, 0, 0, 0, 0]), Vector3(2.9, 0, 1.9), -2, 1.2)
-	_person(_look([1, 2, 5, 0, 0, 0, 0, 0]), Vector3(0.1, 0, -0.9), 1, 0.4)
-	_person(_look([1, 0, 4, 1, 0, 0, 0, 0]), Vector3(3.9, 0, -0.4), 2, -0.9)
+	# All of them in full have a quarter of a million triangles, too much for a menu on a slow device.
+	var fine: bool = Settings.data.quality > 0
+	_person(_look([0, 1, 5, 0, 0, 0, 0, 0]), Vector3(-0.1, 0, 1.7), -1, 0.2, fine)
+	_person(Settings.data.avatar, Vector3(1.4, 0, 2.3), 6, -0.1)                # you, in front, always in full
+	_person(_look([0, 3, 9, 3, 0, 0, 0, 0]), Vector3(2.9, 0, 1.9), -2, 1.2, fine)
+	_person(_look([1, 2, 5, 0, 0, 0, 0, 0]), Vector3(0.1, 0, -0.9), 1, 0.4, fine)
+	_person(_look([1, 0, 4, 1, 0, 0, 0, 0]), Vector3(3.9, 0, -0.4), 2, -0.9, fine)
 	_cam_pos = Vector3(-0.7, 2.6, 10.4)
 	_cam_look = Vector3(-0.7, 1.35, 0)
 
@@ -182,7 +184,7 @@ func results(r: Dictionary) -> void:
 	var colour := func(i: int) -> Color: return Color(1, 0.95, 0.4) if i == r.me else Color.WHITE if r.ffa else Defs.TEAM_COLORS[r.info[i].team].lightened(0.68)
 	var crew := randi_range(6, 14)           # every second winner dances the same dance, in step
 	for k in win.size():
-		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), crew if k % 2 == 0 else randi_range(1, 14), randf_range(-0.2, 0.2), r.info.size() <= 6)
+		var w := _person(r.info[win[k]].chr, Vector3((k - (win.size() - 1) / 2.0) * 1.15, 0.85, -2.6), crew if k % 2 == 0 else randi_range(1, 14), randf_range(-0.2, 0.2), r.info.size() <= 6 and Settings.data.quality > 0)
 		_tag(w, r.info[win[k]].name, colour.call(win[k]), Vector3(0, 1.85 + (0.0 if w.stage in [4, 12] else (k % 2) * 0.3), 0), 150)     # stage 4 jumps
 	var n := lose.size()
 	var per := 10
@@ -192,7 +194,7 @@ func results(r: Dictionary) -> void:
 		var in_row := mini(per, n - (k / per) * per)
 		var line := k / per
 		var x := (k % per - (in_row - 1) / 2.0) * gap + (0.0 if n < 20 else (line - 0.5) * gap / 2)     # two full rows stand in each other's gaps
-		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -[1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9].pick_random(), randf_range(-0.5, 0.5), r.info.size() <= 6)
+		var p := _person(r.info[lose[k]].chr, Vector3(x, 0, 0.2 if rows == 1 else -0.5 + line * 1.4), -[1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9].pick_random(), randf_range(-0.5, 0.5), r.info.size() <= 6 and Settings.data.quality > 0)
 		p._stage_t = randf() * 2.5      # dancers keep step with each other, but everyone has their own tantrum
 		# The front row has its names on the floor, a row behind it above the heads.
 		if line == rows - 1: _tag(p, r.info[lose[k]].name, colour.call(lose[k]), Vector3(0, 0, 0.95), 118)
