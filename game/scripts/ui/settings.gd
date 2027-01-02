@@ -2,7 +2,7 @@ class_name Settings
 extends RefCounted
 ## Player preferences, saved on the device.
 const PATH := "user://settings.cfg"
-static var data := {"name": "", "server": "127.0.0.1", "port": 7777, "avatar": -1, "sfx": 0.9, "music": 0.5, "quality": 1, "shake": true, "zoom": 1.0, "fps": 60}
+static var data := {"name": "", "server": "127.0.0.1", "port": 7777, "avatar": -1, "sfx": 0.9, "music": 0.5, "quality": 1, "shake": true, "zoom": 1.0, "fps": 60, "pad": {}}
 
 static func load_all() -> void:
 	if OS.has_feature("web"): data.quality = 0     # browsers draw slower, the player can raise it
@@ -11,8 +11,18 @@ static func load_all() -> void:
 		for k in data:
 			var v: Variant = c.get_value("s", k, data[k])
 			if typeof(v) == typeof(data[k]): data[k] = v
+	data.pad = clean_pad(data.pad)
 	data.avatar = Avatar.random() if data.avatar < 0 else Avatar.clean(data.avatar)
 	if data.name == "": data.name = "Llama%d" % randi_range(10, 99)
+
+## The controls the player has changed: name -> [x, y, size, opacity]. What is not here is as TouchPad.PLACES says.
+static func clean_pad(d: Dictionary) -> Dictionary:
+	var out := {}
+	for k in d:
+		var v: Variant = d[k]
+		if not TouchPad.PLACES.has(k) or not v is Array or v.size() != 4 or not v.all(func(n): return (n is float or n is int) and is_finite(n)): continue
+		out[k] = [float(v[0]), float(v[1]), clampf(v[2], TouchPad.SMALLEST, TouchPad.LARGEST), clampf(v[3], TouchPad.FAINTEST, 1.0)]
+	return out
 
 static var frozen := false   # tests must not overwrite the real preferences
 

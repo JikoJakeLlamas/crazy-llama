@@ -49,6 +49,7 @@ func _ready() -> void:
 		ok(Sfx._stream(s) != null, "sound " + s)
 	_stick(g.pad)
 	_run_button(g)
+	_own_places(g.pad)
 	ok(hear.call([Ev.TIRED, 5]).is_empty() and not hear.call([Ev.TIRED, 0]).is_empty(), "only my own weakness is heard")
 	_walk(sim.arena)
 	_loading(sim, d)
@@ -325,6 +326,7 @@ func _menus() -> void:
 	# computer, long phone, tablet, phones in a browser with and without its bars, small and large browser windows
 	for shape in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(1024, 768), Vector2i(844, 390), Vector2i(667, 331), Vector2i(740, 300), Vector2i(640, 480), Vector2i(2560, 1300), Vector2i(768, 730), Vector2i(960, 1000), Vector2i(500, 700), Vector2i(1920, 400)]:
 		get_tree().root.size = shape
+		await _editor(app, shape)
 		for n in screens:
 			Net.room = {}
 			screens[n].call()
@@ -589,6 +591,98 @@ func _run_button(g: GameView) -> void:
 	p._stick = -1
 	for i in 20: p._keep_running(0.05)
 	ok(not p.running, "it ends when you stand still")
+
+## Moved, resized and faint controls: they answer where they are shown, on every screen, and survive a restart.
+func _own_places(p: TouchPad) -> void:
+	Settings.frozen = true
+	Settings.data.pad = {}
+	p._refresh()
+	var w := p.size.x
+	var h := p.size.y
+	var tap := func(at: Vector2) -> int:
+		for down in [true, false]:
+			var e := InputEventScreenTouch.new()
+			e.index = 0; e.position = at; e.pressed = down
+			p._input(e)
+		return p.take_press()
+	var was: Vector2 = p.spot("kick")[0]
+	p.put("kick", Vector2(w * 0.2, h * 0.5))
+	p._refresh()
+	ok((p.spot("kick")[0] as Vector2).is_equal_approx(Vector2(w * 0.2, h * 0.5)), "a button stays where it was put")
+	ok(tap.call(Vector2(w * 0.2, h * 0.5)) == 2 and p._stick < 0, "KICK answers on the left half, without the joystick")
+	ok(tap.call(was) != 2, "and no longer at its old place")
+	Settings.data.pad.kick[2] = 1.6
+	p._refresh()
+	var s: Array = p.spot("kick")
+	ok(is_equal_approx(s[1], TouchPad.PLACES.kick[2] * 1.6 * p.unit()) and tap.call(s[0] + Vector2(s[1] * 0.95, 0)) == 2, "a large button answers at its edge")
+	for far in [Vector2(-500, -500), Vector2(w * 2, h * 2), Vector2(-90, h * 3)]:
+		for k in TouchPad.PLACES:
+			p.put(k, far)
+			var q: Array = p.spot(k)
+			ok(q[0].x >= q[1] - 0.1 and q[0].x + q[1] <= (w * 0.5 if k == "stick" else w) + 0.1 and q[0].y + q[1] <= h + 0.1 and q[0].y - q[1] >= h * TouchPad.TOP - 0.1, "%s cannot leave the screen" % k)
+	# Two at nearly the same place: the nearer one.
+	Settings.data.pad = {}
+	var mid := Vector2(w * 0.7, h * 0.5)
+	p.put("kick", mid); p.put("grab", mid + Vector2(40, 0) * p.unit())
+	p._refresh()
+	ok(tap.call(mid - Vector2(10, 0)) == 2 and tap.call(mid + Vector2(50, 0) * p.unit()) == 4, "of two buttons on each other the nearer one answers")
+	# A joystick twice as large needs twice the way.
+	Settings.data.pad = {"stick": [170.0, -160.0, 1.5, 0.5]}
+	p._stick = 0; p._origin = Vector2(200, 300); p._finger = p._origin + Vector2(TouchPad.REACH * 1.5 * p.unit(), 0)
+	ok(is_equal_approx(p.move_vector().x, 1.0), "the large joystick at its rim is full speed")
+	p._finger = p._origin + Vector2(TouchPad.REACH * p.unit(), 0)
+	ok(p.move_vector().x < 0.9, "and not before")
+	p._stick = -1
+	var good := {"kick": [-100.0, -200.0, 1.2, 0.4]}
+	ok(Settings.clean_pad(good) == good, "saved places are read again")
+	ok(Settings.clean_pad({"kick": [1, 2], "grab": "x", "nobody": [1, 2, 1, 1], "jump": [NAN, 0, 1, 1], 5: 6}).is_empty(), "nonsense is left out")
+	ok(Settings.clean_pad({"run": [-100, -100, 99, -4]}).run == [-100.0, -100.0, TouchPad.LARGEST, TouchPad.FAINTEST], "sizes and opacity stay within limits")
+	Settings.data.pad = {}
+	p._refresh()
+
+## The place where the player arranges them, on every shape of window.
+func _editor(app: App, shape: Vector2i) -> void:
+	Settings.data.pad = {}
+	app.settings()
+	app.controls()
+	var e: PadEditor = app.root.get_node("controls")
+	for k in 3: await get_tree().process_frame
+	var all := get_viewport().get_visible_rect()
+	ok(all.encloses(e._panel.get_global_rect()), "%s: the panel of the editor fits" % shape)
+	ok(e.pad.size == all.size and e.clashes().is_empty(), "%s: nothing overlaps at first: %s" % [shape, e.clashes()])
+	for k in TouchPad.PLACES:
+		ok(e.at(e.pad.spot(k)[0]) == k, "%s can be picked" % k)
+		ok(not e._panel.get_global_rect().has_point(e.pad.spot(k)[0]), "%s: %s is not under the panel" % [shape, k])
+	var mouse := func(at: Vector2, down: bool) -> void:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT; m.pressed = down; m.position = at
+		e._gui_input(m)
+	var from: Vector2 = e.pad.spot("jump")[0]
+	var to := Vector2(all.size.x * 0.55, all.size.y * 0.45)
+	mouse.call(from + Vector2(5, 5), true)
+	var mv := InputEventMouseMotion.new()
+	mv.position = to + Vector2(5, 5)
+	e._gui_input(mv)
+	mouse.call(mv.position, false)
+	ok(e.picked == "jump" and (e.pad.spot("jump")[0] as Vector2).distance_to(to) < 0.5, "%s: JUMP is dragged" % shape)
+	e._sliders.size[0].value = 1.3
+	e._sliders.opacity[0].value = 0.5
+	ok(Settings.data.pad.keys() == ["jump"] and is_equal_approx(Settings.data.pad.jump[2], 1.3) and is_equal_approx(Settings.data.pad.jump[3], 0.5), "only JUMP changes: %s" % Settings.data.pad)
+	e.reset()
+	ok(Settings.data.pad.is_empty(), "reset")
+	e.reset()
+	ok(Settings.data.pad.has("jump"), "undo")
+	e.reset()
+	e.pick("")
+	for v in [1.25, 0.6, 1.0]:
+		e._sliders.size[0].value = v
+		ok(TouchPad.PLACES.keys().all(func(k): return is_equal_approx(TouchPad.chosen(k)[2], v)), "all to %.2f" % v)
+		if v <= 1.0: ok(e.clashes().is_empty(), "%s: no overlap at %.2f: %s" % [shape, v, e.clashes()])
+	for k in TouchPad.PLACES: ok(absf(TouchPad.chosen(k)[0] - TouchPad.PLACES[k][0]) < 0.1, "and back again")
+	app.back()
+	await get_tree().process_frame
+	ok(app.screen == "settings" and not app.root.has_node("controls") and app.root.get_child(0).visible, "back leads to the settings")
+	Settings.data.pad = {}
 
 func _stick(p: TouchPad) -> void:
 	var w := p.size.x

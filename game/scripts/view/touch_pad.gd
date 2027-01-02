@@ -3,11 +3,20 @@ extends Control
 ## The joystick of Llama Town: it appears under the finger, anywhere on the left half of the screen,
 ## and follows a finger that goes far. The right half is for the buttons.
 ## Works with several fingers, and with the mouse and keyboard on a computer.
+## The player can move and resize everything and make it fainter, see PadEditor. Without a game this is only a picture for that.
 const REACH := 74.0     # how far the knob goes from the middle, on a screen 720 high
 const KNOB := 31.0
 const DEAD := 10.0      # so far the stick does nothing
 const SLOWEST := 0.45   # a small push walks, a full push runs
 const PRESS := 0.32     # seconds a button shows that it was pressed
+## Where everything is unless the player moved it: from the left edge, or from the right one if below 0; from the bottom; radius.
+## One big button under the thumb, the others on an arc around it. An item in the hands changes what the first four do.
+const PLACES := {"punch": [-134.0, -130.0, 78.0], "kick": [-294.0, -102.0, 52.0], "grab": [-262.0, -228.0, 52.0], "dodge": [-146.0, -292.0, 52.0],
+	"jump": [-406.0, -170.0, 52.0], "run": [-370.0, -282.0, 52.0], "stick": [170.0, -160.0, REACH + 14.0]}
+const SMALLEST := 0.6
+const LARGEST := 1.6
+const FAINTEST := 0.2
+const TOP := 0.16       # the part of the screen above this is for the clock, the map and the pause button
 ## The buttons are layers of these pictures, tinted when drawn: dark glass, a coloured face, a rim, a soft glow.
 const ART := {
 	"pad_glass": "<defs><radialGradient id='g' cx='50' cy='38' r='56' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#2c2550' stop-opacity='.62'/><stop offset='1' stop-color='#0c0820' stop-opacity='.78'/></radialGradient></defs><circle cx='50' cy='50' r='40' fill='url(#g)'/>",
@@ -26,7 +35,9 @@ var _press := 0
 var _glass := Ui.box(Color(0.075, 0.06, 0.155, 0.62), 14)
 var _drawn := []        # what the last picture showed
 var _flash := {}
-var _buttons: Array = []     # [label, bit, centre, radius, colour, icon]
+var _buttons: Array = []     # [label, bit, centre, radius, colour, icon, opacity, name in PLACES]
+var _rest: Array = []   # the joystick while no finger is on it: [centre, radius, opacity]
+var _seen := 1.0        # opacity of what is being drawn
 var touch := false
 var _free := {}         # fingers that are not on a button: number -> place
 var running := false    # the RUN button is on
@@ -40,6 +51,36 @@ func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	touch = DisplayServer.is_touchscreen_available()
 
+## The size of everything follows the screen.
+func unit() -> float:
+	return minf(size.y / 720.0, size.x / 1000.0)
+
+## What the player chose for a control: [x, y, size, opacity].
+static func chosen(n: String) -> Array:
+	return Settings.data.pad.get(n, [PLACES[n][0], PLACES[n][1], 1.0, 1.0])
+
+## Where a control is on this screen: [centre, radius, opacity]. It never leaves the screen, whatever its size.
+func spot(n: String) -> Array:
+	var c := chosen(n)
+	var r := _safe()
+	var u := unit()
+	var rad: float = PLACES[n][2] * c[2] * u
+	return [_inside(n, Vector2((r.end.x if c[0] < 0.0 else r.position.x) + c[0] * u, r.end.y + c[1] * u), rad), rad, c[3]]
+
+func _inside(n: String, at: Vector2, rad: float) -> Vector2:
+	var r := _safe()
+	var right := size.x * 0.5 if n == "stick" else r.end.x
+	return Vector2(clampf(at.x, r.position.x + rad, right - rad), clampf(at.y, size.y * TOP + rad, r.end.y - rad))
+
+## The other way round: puts a control at a place on this screen.
+func put(n: String, at: Vector2) -> void:
+	var c := chosen(n).duplicate()
+	var r := _safe()
+	at = _inside(n, at, PLACES[n][2] * c[2] * unit())
+	c[0] = (at.x - (r.position.x if at.x < r.get_center().x else r.end.x)) / unit()
+	c[1] = (at.y - r.end.y) / unit()
+	Settings.data.pad[n] = c
+
 func move_vector() -> Vector2:
 	if _stick >= 0: return stick_vector()
 	var k := Vector2.ZERO
@@ -51,20 +92,20 @@ func move_vector() -> Vector2:
 
 ## Where the joystick points: nothing near the middle, then from a walk up to full speed.
 func stick_vector() -> Vector2:
-	var u := minf(size.y / 720.0, size.x / 1000.0)
+	var u: float = unit() * chosen("stick")[2]
 	var way := (_finger - _origin) / u
 	if way.length() < DEAD: return Vector2.ZERO
 	return way.normalized() * remap(minf(way.length(), REACH), DEAD, REACH, SLOWEST, 1.0)
 
 func _grab(id: int, at: Vector2) -> void:
-	if _stick >= 0 or at.x >= size.x * 0.5 or at.y < size.y * 0.16: return
+	if _stick >= 0 or at.x >= size.x * 0.5 or at.y < size.y * TOP: return
 	_stick = id
 	_origin = at
 	_finger = at
 
 func _drag(at: Vector2) -> void:
 	_finger = at
-	var far := REACH * 1.5 * minf(size.y / 720.0, size.x / 1000.0)
+	var far: float = REACH * 1.5 * unit() * chosen("stick")[2]
 	var way := _finger - _origin
 	if way.length() > far: _origin += way - way.limit_length(far)
 	_origin.x = minf(_origin.x, size.x * 0.5)
@@ -111,10 +152,10 @@ func _safe() -> Rect2:
 	return r
 
 func _refresh() -> void:
-	var s := game.latest()
-	if not s: return
-	var item := s.item[game.me]
-	var holding := s.hold[game.me] >= 0
+	var s := game.latest() if game else null
+	if game and not s: return
+	var item := s.item[game.me] if s else 0
+	var holding := s.hold[game.me] >= 0 if s else false
 	const RED := Color(1.0, 0.29, 0.31)
 	const ORANGE := Color(1.0, 0.62, 0.16)
 	const BLUE := Color(0.27, 0.68, 1.0)
@@ -132,16 +173,26 @@ func _refresh() -> void:
 			ItemDef.Kind.TEAM_HEAL: set_ = [["HEAL", 8, GREEN], ["DROP", 16, GREY], null, ["DODGE", 64, PURPLE]]
 			_: set_ = [["THROW", 8, RED], ["DROP", 16, GREY], null, null if d.heavy else ["DODGE", 64, PURPLE]]
 	var r := _safe()
-	var u := minf(size.y / 720.0, size.x / 1000.0)
 	_zooms = [["minus", 1.12, r.position + Vector2(130, 50)], ["plus", 1.0 / 1.12, r.position + Vector2(190, 50)]]
-	# One big button under the thumb, the others on an arc around it.
-	var c := r.end - Vector2(134, 130) * u
-	var spots := [[c, 78], [c + Vector2(-160, 28) * u, 52], [c + Vector2(-128, -98) * u, 52], [c + Vector2(-12, -162) * u, 52]]
+	if not game: _zooms = []
+	_rest = spot("stick")
+	set_.append(["JUMP", 32, GREEN])
+	set_.append(["RUN", Defs.B_RUN, HealthBar.ENERGY] if not holding and (item <= 0 or not Defs.item(item).heavy) else null)
 	_buttons = []
-	for i in 4:
-		if set_[i]: _buttons.append([set_[i][0], set_[i][1], spots[i][0], spots[i][1] * u, set_[i][2], set_[i][0].to_lower()])
-	_buttons.append(["JUMP", 32, c + Vector2(-272, -40) * u, 52 * u, GREEN, "jump"])
-	if not holding and (item <= 0 or not Defs.item(item).heavy): _buttons.append(["RUN", Defs.B_RUN, c + Vector2(-236, -152) * u, 52 * u, HealthBar.ENERGY, "run"])
+	for i in 6:
+		if not set_[i]: continue
+		var n: String = PLACES.keys()[i]
+		var at := spot(n)
+		_buttons.append([set_[i][0], set_[i][1], at[0], at[1], set_[i][2], set_[i][0].to_lower(), at[2], n])
+
+## The button under a finger, a little around it included. Where two share a place, the one whose middle is nearer.
+func _button_at(at: Vector2) -> Array:
+	var best := []
+	var near := 1.2
+	for b in _buttons:
+		var far: float = at.distance_to(b[2]) / b[3]
+		if far < near: near = far; best = b
+	return best
 
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and not e.pressed:
@@ -154,13 +205,13 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
 		touch = true
 		if e.pressed:
-			if _tap_zoom(e.position) or e.position.y < size.y * 0.16: return
-			for b in _buttons:
-				if e.position.distance_to(b[2]) < b[3] * 1.2:
-					_flash[b[1]] = PRESS
-					if b[1] == Defs.B_RUN: running = not running and not game.pred.me.tired; _still = 0.0
-					else: _press |= b[1]
-					return
+			if _tap_zoom(e.position) or e.position.y < size.y * TOP: return
+			var b := _button_at(e.position)
+			if b:
+				_flash[b[1]] = PRESS
+				if b[1] == Defs.B_RUN: running = not running and not game.pred.me.tired; _still = 0.0
+				else: _press |= b[1]
+				return
 			if not _pinch(e.index, e.position): _grab(e.index, e.position)
 	elif e is InputEventScreenDrag and _apart > 0.0 and _free.has(e.index):
 		_free[e.index] = e.position
@@ -185,16 +236,17 @@ func _process(dt: float) -> void:
 	for k in _flash.keys():
 		_flash[k] -= dt
 		if _flash[k] <= 0.0: _flash.erase(k)
-	if game.pred: _keep_running(dt)
+	if game and game.pred: _keep_running(dt)
 	_refresh()
-	var p := game.pred.me if game.pred else null
-	var now := [touch, _flash.duplicate(), _stick, _finger, _origin, size, _buttons, _zooms, Settings.data.zoom, running, p.tired if p else false, roundi(p.energy * 60.0) if p else 0]
+	var p := game.pred.me if game and game.pred else null
+	var now := [touch, _flash.duplicate(), _stick, _finger, _origin, size, _buttons, _rest, _zooms, Settings.data.zoom, running, p.tired if p else false, roundi(p.energy * 60.0) if p else 0]
 	if now != _drawn: _drawn = now; queue_redraw()     # only when something looks different
 
 func _draw() -> void:
 	if size.y < 50.0: return
-	var u := minf(size.y / 720.0, size.x / 1000.0)
-	if _stick >= 0 or touch: _draw_stick(u)
+	var u := unit()
+	if _rest and (_stick >= 0 or touch): _seen = _rest[2]; _draw_stick(_rest[1] / PLACES.stick[2])
+	_seen = 1.0
 	for z in _zooms: draw_style_box(_glass, Rect2(z[2] - Vector2(26, 26), Vector2(52, 52)))
 	for z in _zooms:
 		var full: bool = Settings.data.zoom >= GameView.ZOOM_MAX if z[1] > 1.0 else Settings.data.zoom <= GameView.ZOOM_MIN
@@ -203,8 +255,8 @@ func _draw() -> void:
 		draw_string_outline(Ui.font(), Vector2(20, size.y - 16) , "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.6))
 		draw_string(Ui.font(), Vector2(20, size.y - 16), "WASD or drag on the left to move   J punch   K kick   L grab   I throw/use   O drop   Space jump   hold Shift to run   Q dodge   Scroll zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
 		return
-	for i in _buttons.size(): _draw_button(_buttons[i], i == 0, u)
-	for i in _buttons.size(): _label(_buttons[i], i == 0, u)
+	for b in _buttons: _seen = b[6]; _draw_button(b, b[7] == "punch")
+	for b in _buttons: _seen = b[6]; _label(b, b[7] == "punch")
 
 ## All pictures of the pad on one sheet, so that the graphics card gets them in one go.
 static var _sheet: ImageTexture
@@ -224,8 +276,11 @@ static func sheet() -> ImageTexture:
 	_sheet = ImageTexture.create_from_image(im)
 	return _sheet
 
+func _dim(c: Color) -> Color:
+	return Color(c, c.a * _seen)
+
 func _put(n: String, where: Rect2, c := Color.WHITE) -> void:
-	draw_texture_rect_region(sheet(), where, _place[n], c)
+	draw_texture_rect_region(sheet(), where, _place[n], _dim(c))
 
 ## A picture of ART around `at`; its circle of 40 in 50 gets the radius `rad`.
 func _art(n: String, at: Vector2, rad: float, c := Color.WHITE) -> void:
@@ -234,8 +289,9 @@ func _art(n: String, at: Vector2, rad: float, c := Color.WHITE) -> void:
 
 ## The main button is filled with its colour, the others are dark glass with a coloured rim. Pressed, a button
 ## lights up, gives way and sends out a ring.
-func _draw_button(b: Array, main: bool, u: float) -> void:
+func _draw_button(b: Array, main: bool) -> void:
 	var at: Vector2 = b[2]
+	var u: float = b[3] / PLACES[b[7]][2]
 	var tint: Color = b[4]
 	var hit: float = _flash.get(b[1], 0.0) / PRESS     # 1 at the moment of the press, then down to 0
 	var rad: float = b[3] * (1.0 - 0.1 * sin(PI * sqrt(hit)))
@@ -257,26 +313,26 @@ func _draw_button(b: Array, main: bool, u: float) -> void:
 	_put(b[5], Rect2(at + up - Vector2.ONE * wide / 2.0, Vector2.ONE * wide))
 
 ## The names come last, all at once.
-func _label(b: Array, main: bool, u: float) -> void:
+func _label(b: Array, main: bool) -> void:
 	var at: Vector2 = b[2]
 	var rad: float = b[3] * (1.0 - 0.1 * sin(PI * sqrt(_flash.get(b[1], 0.0) / PRESS)))
-	var fs := int((19 if main else 14) * u)
+	var fs := maxi(1, int((19 if main else 14) * b[3] / PLACES[b[7]][2] + 0.01))
 	var w := Ui.font().get_string_size(b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	draw_string(Ui.font(), at + Vector2(-w / 2.0, rad * (0.64 if main else 0.68)), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.95))
+	draw_string(Ui.font(), at + Vector2(-w / 2.0, rad * (0.64 if main else 0.68)), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _dim(Color(1, 1, 1, 0.95)))
 
 ## The rim of the RUN button is the energy that is left. While running the button glows.
 func _draw_energy(at: Vector2, rad: float, u: float) -> void:
-	var p := game.pred.me
-	var c := HealthBar.TIRED if p.tired else HealthBar.ENERGY
+	var tired := game != null and game.pred.me.tired
+	var energy := game.pred.me.energy if game else 1.0
+	var c := HealthBar.TIRED if tired else HealthBar.ENERGY
 	if running: _art("pad_glow", at, rad * 1.08, Color(c, 0.9)); _art("pad_face", at, rad * 0.94, Color(c, 0.55))
-	draw_arc(at, rad * 0.975, 0.0, TAU, 40, Color(0.05, 0.03, 0.12, 0.85), 7.0 * u, true)
-	if p.energy > 0.01: draw_arc(at, rad * 0.975, -PI / 2.0, -PI / 2.0 + TAU * p.energy, 40, c, 5.0 * u, true)
+	draw_arc(at, rad * 0.975, 0.0, TAU, 40, _dim(Color(0.05, 0.03, 0.12, 0.85)), 7.0 * u, true)
+	if energy > 0.01: draw_arc(at, rad * 0.975, -PI / 2.0, -PI / 2.0 + TAU * energy, 40, _dim(c), 5.0 * u, true)
 
 ## The joystick. While no finger is on it, a faint one shows where a thumb would rest.
 func _draw_stick(u: float) -> void:
 	var held := _stick >= 0
-	var r := _safe()
-	var at := _origin if held else Vector2(r.position.x + 170.0 * u, r.end.y - 160.0 * u)
+	var at: Vector2 = _origin if held else _rest[0]
 	var seen := 1.0 if held else 0.5
 	var rad := (REACH + 14.0) * u
 	var push := stick_vector() if held else Vector2.ZERO
@@ -286,11 +342,11 @@ func _draw_stick(u: float) -> void:
 		var way := Vector2.UP.rotated(i * PI / 2.0)
 		var tip := at + way * (REACH - 1.0) * u
 		var side := way.orthogonal() * 7.0 * u
-		draw_polyline([tip - way * 7.0 * u + side, tip, tip - way * 7.0 * u - side], Color(1, 1, 1, (0.35 + 0.6 * maxf(0.0, push.dot(way))) * seen), 3.0 * u, true)
+		draw_polyline([tip - way * 7.0 * u + side, tip, tip - way * 7.0 * u - side], _dim(Color(1, 1, 1, (0.35 + 0.6 * maxf(0.0, push.dot(way))) * seen)), 3.0 * u, true)
 	# A bright arc on the rim shows where you are going; it grows with the speed.
 	if push != Vector2.ZERO:
 		var wide := 0.25 + 0.4 * push.length()
-		draw_arc(at, rad * 0.975, push.angle() - wide, push.angle() + wide, 20, Ui.GOLD, 5.0 * u, true)
+		draw_arc(at, rad * 0.975, push.angle() - wide, push.angle() + wide, 20, _dim(Ui.GOLD), 5.0 * u, true)
 	var knob := at + ((_finger - _origin).limit_length(REACH * u) if held else Vector2.ZERO)
 	_art("pad_glow", knob + Vector2(0, 4) * u, KNOB * u, Color(0, 0, 0, 0.55 * seen))
 	if push != Vector2.ZERO: _art("pad_glow", knob, KNOB * 1.1 * u, Color(Ui.GOLD, 0.7))

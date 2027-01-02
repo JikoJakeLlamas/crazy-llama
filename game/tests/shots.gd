@@ -62,6 +62,11 @@ func menus() -> void:
 		if b.text == "Items": b.pressed.emit(); break
 	await wait(0.2); await shot("howto_items")
 	app.settings(); await wait(0.4); await shot("settings")
+	app.controls(); await wait(0.3); await shot("controls")
+	var e: PadEditor = app.root.get_node("controls")
+	e.pick("grab"); e._sliders.size[0].value = 1.5; e._sliders.opacity[0].value = 0.4
+	await wait(0.2); await shot("controls_one")
+	Settings.data.pad = {}
 	app.online(); await wait(0.5); await shot("online")
 	app.lan_screen(); await wait(0.5); await shot("lan")
 	app.create_room(); await wait(0.4); await shot("create")
@@ -319,6 +324,14 @@ func buttons(g: GameView, sim: MatchSim) -> void:
 	me.item = 0; me.holding = -1; me.protect = 9.0
 	await wait(0.3)
 	await shot("buttons_empty")
+	app._ask_leave(); await wait(0.2); await shot("buttons_ask")
+	app.controls(); await wait(0.2)
+	var e: PadEditor = app.root.get_node("controls")
+	e.pick("dodge"); e.pad.put("dodge", Vector2(g.pad.size.x * 0.1, g.pad.size.y * 0.45)); e._changed()
+	e.pick(""); e._sliders.opacity[0].value = 0.45; e._sliders.size[0].value = 1.2
+	await wait(0.2); await shot("buttons_arrange")
+	e.close(); await wait(0.2); await shot("buttons_own")
+	Settings.data.pad = {}
 	g.pad._grab(0, Vector2(g.pad.size.x * 0.2, g.pad.size.y * 0.65)); g.pad._drag(g.pad._origin + Vector2(60, -35) * u)
 	g.pad._flash = {1: TouchPad.PRESS * 0.6, 4: TouchPad.PRESS * 0.9}
 	await wait(0.02)

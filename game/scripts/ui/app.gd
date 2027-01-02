@@ -75,6 +75,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 func back() -> void:
 	if loading: return
+	if root.has_node("controls"): root.get_node("controls").close(); return
 	match screen:
 		"home": if not Net.web: get_tree().quit()
 		"game": _ask_leave()
@@ -636,8 +637,20 @@ func settings() -> void:
 		Ui.field("Online server address and port", Ui.row([Ui.grow(field.call("server", 64), 3), Ui.grow(field.call("port", 5))]))], 16)
 	var right := Ui.col([Ui.field("Graphics", Ui.choice(["Low", "Medium", "High"], s.quality, func(i): s.quality = i; save.call())),
 		Ui.field("Frames per second", Ui.choice(["30", "60"], 0 if s.fps == 30 else 1, func(i): s.fps = [30, 60][i]; save.call())),
-		Ui.field("Camera shake", Ui.choice(["Off", "On"], int(s.shake), func(i): s.shake = i == 1; save.call()))], 16)
+		Ui.field("Camera shake", Ui.choice(["Off", "On"], int(s.shake), func(i): s.shake = i == 1; save.call())),
+		Ui.field("Buttons on the screen", Ui.button("Place, size, opacity", Ui.GLASS, controls, 18, 0, "sliders"))], 16)
 	r.add_child(Ui.col([_header("SETTINGS"), Ui.row([Ui.grow(Ui.panel(left)), Ui.grow(Ui.panel(right))], 16)], 16))
+
+## Where the player arranges the buttons, over the settings or over a match.
+func controls() -> void:
+	if root.has_node("ask"): root.get_node("ask").hide(); root.get_node("ask").queue_free()
+	var hidden: Array = root.get_children().filter(func(c): return c.visible)
+	if game: hidden.append(game.pad)
+	for c in hidden: c.visible = false
+	var e := PadEditor.new()
+	e.name = "controls"
+	e.closed.connect(func(): for c in hidden: if is_instance_valid(c): c.visible = true)
+	root.add_child(e)
 
 # ---------------------------------------------------------------- match and results
 
@@ -731,7 +744,8 @@ func _ask_leave() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var words := Ui.label("The match keeps running." if not Net.server else "You are the host. The match ends for everyone.", 18, Ui.MUTED, true)
 	var p := Ui.panel(Ui.col([Ui.title("LEAVE THIS MATCH?", 28, Color.WHITE, true), words, _gap(0, 6),
-		Ui.row([Ui.grow(Ui.button("Leave", Color(Ui.RED, 0.95), func(): _leave_room(), 20, 170, "exit", "back")), Ui.grow(Ui.primary("KEEP PLAYING", func(): root.get_node("ask").queue_free(), "play", 21, 240))], 12)]))
+		Ui.row([Ui.grow(Ui.button("Leave", Color(Ui.RED, 0.95), func(): _leave_room(), 20, 170, "exit", "back")), Ui.grow(Ui.primary("KEEP PLAYING", func(): root.get_node("ask").queue_free(), "play", 21, 240))], 12),
+		Ui.button("Place, size and opacity of the buttons", Ui.GLASS, controls, 18, 0, "sliders")]))
 	var middle := CenterContainer.new()
 	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	middle.add_child(p)
